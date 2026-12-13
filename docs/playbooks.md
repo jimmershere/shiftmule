@@ -6,7 +6,7 @@ Read [learn.md](learn.md) first.
 ```bash
 shiftmule lint  PLAYBOOK...
 shiftmule hosts [PLAYBOOK]
-shiftmule run   PLAYBOOK [--apply] [--limit PATTERN] [--var K=V] [--forks N] [--yes] [--quiet] [--no-record]
+shiftmule run   PLAYBOOK [--apply | --assess] [--limit PATTERN] [--var K=V] [--forks N] [--yes] [--quiet] [--no-record]
 shiftmule exec  PATTERN [--apply] [--become] [--forks N] -- COMMAND
 shiftmule ping  [PATTERN]
 ```
@@ -63,9 +63,13 @@ Each task has exactly one type, plus optional attributes.
 | `sync: {src, dest, exclude, delete}` | rsync control node → target. | `delete: true` removes target files absent from the source. Lint flags it every time. |
 | `fetch: {src, dest}` | rsync target → control node. | `src: stdout:REG` writes a registered task's output to a local file instead. |
 | `local: "cmd"` | Runs a command **on the control node**, once per host. | No `become`. For builds, local checks, API calls. |
-| `package: {name}` | `apt-get install` if not already present. | Idempotent; needs sudo. Removal is deliberately unsupported. |
 | `pause: {prompt}` | Asks a human to confirm. | `--yes` auto-approves; without a terminal and without `--yes` it refuses. |
 | `debug: "text"` | Prints a message. | |
+
+Eight more types describe a state instead of a command: `file`, `line`,
+`sysctl`, `service`, `package`, `user`, `group` and `mount`. They read the host
+first and change only what differs, and `--assess` runs them read-only. See
+[Resources](resources.md).
 
 | Attribute | Meaning |
 | --- | --- |
@@ -76,6 +80,7 @@ Each task has exactly one type, plus optional attributes.
 | `ignore_errors: true` | A failure is reported and the host continues. |
 | `changed_when` | Expression deciding `changed` vs `ok` for `shell`/`local`. |
 | `timeout` | Seconds before the task is killed (rc 124). |
+| `controls` | A list of `FRAMEWORK:ID` tags, e.g. `["NIST_SP_800_53:CM-6"]`, shown in output and stored in the run record. See [Resources](resources.md#control-tags). |
 
 ## Expressions
 
@@ -99,7 +104,7 @@ a `pause` runs one host at a time unless `--yes` is given.
 
 ## Run records
 
-Each `--apply` run writes `.shiftmule/runs/<id>-run/run.json` (owner-only) and
+Each `--apply` or `--assess` run writes `.shiftmule/runs/<id>-run/run.json` (owner-only) and
 appends a `playbook_run` event to the Merkle [audit ledger](audit-ledger.md), so
 `shiftmule history` and `shiftmule audit verify` cover playbooks too. The record
 holds task names, statuses, return codes and timings — **never task output**,

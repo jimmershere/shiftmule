@@ -1,0 +1,152 @@
+# A starter configuration baseline for Linux hosts, as ShiftMule resources.
+#
+#   shiftmule run examples/baselines/linux-cm6-starter.yml --assess   read-only: compliant or drifted
+#   shiftmule run examples/baselines/linux-cm6-starter.yml --apply    change only what differs
+#
+# What this is: the settings `shiftmule compliance report --scope linux` already
+# looks for (rule ids in each task name), written so they can be assessed on a
+# live host and enforced. Control tags are copied from that rule catalog. CMS ARS
+# 5.1 uses the NIST SP 800-53 Rev 5 control identifiers, so each pair is the
+# same control in both catalogs.
+#
+# What this is not: a certification, a complete baseline, or a CIS Benchmark.
+# It carries no CIS item numbers; add `CIS:<item>` tags from your licensed copy
+# of the benchmark for your OS. The password-ageing numbers are placeholders:
+# set them to the values your system security plan approves.
+#
+# Read every task before --apply. Three groups are off until you turn them on,
+# because they can break a working host:
+#   --var router=true          skip the IP-forwarding tasks (routers, container hosts)
+#   --var harden_mounts=true   edit /etc/fstab and remount /tmp, /var/tmp, /dev/shm
+#   --var reload_sshd=true     reload sshd so the SSH settings take effect
+name: linux-cm6-starter
+description: Starter Linux configuration baseline (NIST SP 800-53 Rev 5 / CMS ARS 5.1 control tags).
+hosts: all
+vars:
+  router: false
+  harden_mounts: false
+  reload_sshd: false
+  audit_package: auditd        # "audit" on RHEL-family hosts
+  pass_max_days: 60            # placeholder: use your approved value
+  pass_min_days: 1             # placeholder
+  pass_warn_age: 7             # placeholder
+tasks:
+  # -- SM-LNX-FS-001: critical files are root-owned and not writable by others
+  - name: SM-LNX-FS-001 /etc/passwd
+    file: {path: /etc/passwd, owner: root, mode: "0644"}
+    become: true
+    controls: ["NIST_SP_800_53:AC-6", "NIST_SP_800_53:CM-6", "CMS_ARS:AC-6", "CMS_ARS:CM-6"]
+  - name: SM-LNX-FS-001 /etc/group
+    file: {path: /etc/group, owner: root, mode: "0644"}
+    become: true
+    controls: ["NIST_SP_800_53:AC-6", "NIST_SP_800_53:CM-6", "CMS_ARS:AC-6", "CMS_ARS:CM-6"]
+  - name: SM-LNX-FS-001 /etc/shadow (owner only; the correct mode and group differ by distribution)
+    file: {path: /etc/shadow, owner: root}
+    become: true
+    controls: ["NIST_SP_800_53:AC-6", "NIST_SP_800_53:CM-6", "CMS_ARS:AC-6", "CMS_ARS:CM-6"]
+  - name: SM-LNX-FS-001 /etc/sudoers
+    file: {path: /etc/sudoers, owner: root, group: root, mode: "0440"}
+    become: true
+    controls: ["NIST_SP_800_53:AC-6", "NIST_SP_800_53:CM-6", "CMS_ARS:AC-6", "CMS_ARS:CM-6"]
+  - name: SM-LNX-FS-001 /etc/ssh/sshd_config
+    file: {path: /etc/ssh/sshd_config, owner: root, group: root, mode: "0600"}
+    become: true
+    controls: ["NIST_SP_800_53:AC-6", "NIST_SP_800_53:CM-6", "CMS_ARS:AC-6", "CMS_ARS:CM-6"]
+
+  # -- SM-LNX-SYSCTL-001: IP forwarding off unless this host is an approved router
+  - name: SM-LNX-SYSCTL-001 IPv4 forwarding off
+    sysctl: {name: net.ipv4.ip_forward, value: 0}
+    when: "{{ not router }}"
+    become: true
+    controls: ["NIST_SP_800_53:SC-7", "NIST_SP_800_53:AC-4", "CMS_ARS:SC-7", "CMS_ARS:AC-4"]
+  - name: SM-LNX-SYSCTL-001 IPv6 forwarding off
+    sysctl: {name: net.ipv6.conf.all.forwarding, value: 0}
+    when: "{{ not router }}"
+    become: true
+    controls: ["NIST_SP_800_53:SC-7", "NIST_SP_800_53:AC-4", "CMS_ARS:SC-7", "CMS_ARS:AC-4"]
+
+  # -- SM-LNX-SYSCTL-002: no source routing, no ICMP redirects
+  - name: SM-LNX-SYSCTL-002 redirects off (all)
+    sysctl: {name: net.ipv4.conf.all.accept_redirects, value: 0}
+    become: true
+    controls: ["NIST_SP_800_53:SC-7", "NIST_SP_800_53:CM-6", "CMS_ARS:SC-7", "CMS_ARS:CM-6"]
+  - name: SM-LNX-SYSCTL-002 redirects off (default)
+    sysctl: {name: net.ipv4.conf.default.accept_redirects, value: 0}
+    become: true
+    controls: ["NIST_SP_800_53:SC-7", "NIST_SP_800_53:CM-6", "CMS_ARS:SC-7", "CMS_ARS:CM-6"]
+  - name: SM-LNX-SYSCTL-002 source routing off
+    sysctl: {name: net.ipv4.conf.all.accept_source_route, value: 0}
+    become: true
+    controls: ["NIST_SP_800_53:SC-7", "NIST_SP_800_53:CM-6", "CMS_ARS:SC-7", "CMS_ARS:CM-6"]
+
+  # -- SM-LNX-SYSCTL-004: address-space layout randomisation
+  - name: SM-LNX-SYSCTL-004 ASLR fully on
+    sysctl: {name: kernel.randomize_va_space, value: 2}
+    become: true
+    controls: ["NIST_SP_800_53:CM-6", "NIST_SP_800_53:SI-7", "CMS_ARS:CM-6", "CMS_ARS:SI-7"]
+
+  # -- SM-LNX-SSH-001 / 002. sshd uses the FIRST value it reads, and many
+  #    distributions include /etc/ssh/sshd_config.d/*.conf before this file:
+  #    check there too. `validate` makes sshd test the candidate file first.
+  - name: SM-LNX-SSH-001 no root login over SSH
+    line:
+      path: /etc/ssh/sshd_config
+      regexp: "^#?[[:space:]]*PermitRootLogin[[:space:]]"
+      line: "PermitRootLogin no"
+      validate: "sshd -t -f %s"
+    become: true
+    controls: ["NIST_SP_800_53:AC-17", "NIST_SP_800_53:IA-2", "CMS_ARS:AC-17", "CMS_ARS:IA-2"]
+  - name: SM-LNX-SSH-002 at most four authentication attempts
+    line:
+      path: /etc/ssh/sshd_config
+      regexp: "^#?[[:space:]]*MaxAuthTries[[:space:]]"
+      line: "MaxAuthTries 4"
+      validate: "sshd -t -f %s"
+    become: true
+    controls: ["NIST_SP_800_53:AC-7", "NIST_SP_800_53:AC-12", "CMS_ARS:AC-7", "CMS_ARS:AC-12"]
+  - name: reload sshd so the SSH settings take effect
+    shell: "systemctl reload ssh 2>/dev/null || systemctl reload sshd"
+    when: "{{ reload_sshd }}"
+    become: true
+
+  # -- SM-LNX-PAM-001: password lifetime for accounts created from now on
+  - name: SM-LNX-PAM-001 maximum password age
+    line: {path: /etc/login.defs, regexp: "^[[:space:]]*PASS_MAX_DAYS[[:space:]]", line: "PASS_MAX_DAYS {{ pass_max_days }}"}
+    become: true
+    controls: ["NIST_SP_800_53:IA-5", "NIST_SP_800_53:CM-6", "CMS_ARS:IA-5", "CMS_ARS:CM-6"]
+  - name: SM-LNX-PAM-001 minimum password age
+    line: {path: /etc/login.defs, regexp: "^[[:space:]]*PASS_MIN_DAYS[[:space:]]", line: "PASS_MIN_DAYS {{ pass_min_days }}"}
+    become: true
+    controls: ["NIST_SP_800_53:IA-5", "NIST_SP_800_53:CM-6", "CMS_ARS:IA-5", "CMS_ARS:CM-6"]
+  - name: SM-LNX-PAM-001 password expiry warning
+    line: {path: /etc/login.defs, regexp: "^[[:space:]]*PASS_WARN_AGE[[:space:]]", line: "PASS_WARN_AGE {{ pass_warn_age }}"}
+    become: true
+    controls: ["NIST_SP_800_53:IA-5", "NIST_SP_800_53:CM-6", "CMS_ARS:IA-5", "CMS_ARS:CM-6"]
+
+  # -- SM-LNX-LOG-001: the audit service is installed and running
+  - name: SM-LNX-LOG-001 audit package installed
+    package: {name: "{{ audit_package }}"}
+    controls: ["NIST_SP_800_53:AU-2", "NIST_SP_800_53:AU-12", "CMS_ARS:AU-2", "CMS_ARS:AU-12"]
+  - name: SM-LNX-LOG-001 auditd enabled and running
+    service: {name: auditd, enabled: true, state: started}
+    become: true
+    controls: ["NIST_SP_800_53:AU-2", "NIST_SP_800_53:AU-12", "CMS_ARS:AU-2", "CMS_ARS:AU-12"]
+
+  # -- SM-LNX-MNT-001: temporary filesystems. Off by default: noexec on /tmp
+  #    breaks some installers, and each path must already be its own mount with
+  #    an /etc/fstab entry.
+  - name: SM-LNX-MNT-001 /tmp restricted
+    mount: {path: /tmp, options: [nodev, nosuid, noexec]}
+    when: "{{ harden_mounts }}"
+    become: true
+    controls: ["NIST_SP_800_53:CM-6", "NIST_SP_800_53:SC-7", "CMS_ARS:CM-6", "CMS_ARS:SC-7"]
+  - name: SM-LNX-MNT-001 /var/tmp restricted
+    mount: {path: /var/tmp, options: [nodev, nosuid, noexec]}
+    when: "{{ harden_mounts }}"
+    become: true
+    controls: ["NIST_SP_800_53:CM-6", "NIST_SP_800_53:SC-7", "CMS_ARS:CM-6", "CMS_ARS:SC-7"]
+  - name: SM-LNX-MNT-001 /dev/shm restricted
+    mount: {path: /dev/shm, options: [nodev, nosuid, noexec]}
+    when: "{{ harden_mounts }}"
+    become: true
+    controls: ["NIST_SP_800_53:CM-6", "NIST_SP_800_53:SC-7", "CMS_ARS:CM-6", "CMS_ARS:SC-7"]

@@ -74,6 +74,7 @@ Use `--profile` to apply a profile overlay from `.shiftmule/profiles/` when the 
 | --- | --- |
 | `0` | Success. For a dry run: the playbook is valid and hosts resolved. |
 | `1` | A host failed or was unreachable; a playbook did not lint; the inventory is invalid. |
+| `3` | `run --assess` found at least one resource that is not as described. |
 | `64` | Usage error: `--limit` matched no host, or `exec` was given no command. |
 | `2` | Bad command line (argparse). |
 
@@ -219,6 +220,7 @@ shiftmule run playbooks/nightly.yml --apply --yes --quiet   # timers, CI
 | `PLAYBOOK` | The playbook file. |
 | `--apply`, `--execute` | Contact the hosts and execute. |
 | `--check` | Explicit dry run (the default; accepted for symmetry). |
+| `--assess` | Connect read-only and report each [resource](resources.md) as compliant or drifted. Changes nothing; actions are not run. Writes a run record. Exit `3` on drift. |
 | `--limit PATTERN`, `--host PATTERN` | Only these of the playbook's hosts. |
 | `--var K=V` | Set or override a variable. Repeatable. `true/false/yes/no/on/off`, integers and `none/null` are converted; everything else is a string. |
 | `--forks N` | Hosts run at once. Default `1` (in order, output live). With more, each host's output is printed as one block when it finishes. |
@@ -229,9 +231,13 @@ shiftmule run playbooks/nightly.yml --apply --yes --quiet   # timers, CI
 
 Behavior:
 
-- **Dry run** opens no socket. `shell`, `sync`, `fetch` and `package` print the
-  exact `ssh`/`rsync` argv; `pause` prints the question; registered variables
-  hold the placeholder `<dry-run>`. Nothing is recorded.
+- **Dry run** opens no socket. `shell`, `sync` and `fetch` print the exact
+  `ssh`/`rsync` argv; a [resource](resources.md) prints the state it would
+  ensure; `pause` prints the question; registered variables hold the
+  placeholder `<dry-run>`. Nothing is recorded.
+- **Assess** (`--assess`) checks each host is reachable, then reads the current
+  state of every resource and reports it as compliant or drifted. Nothing is
+  changed and actions are not run.
 - **Apply** first checks each host is reachable (an unreachable host is reported
   and skipped; the others still run), then runs tasks in order.
 - A failing task **stops that host**; other hosts continue. `ignore_errors: true`

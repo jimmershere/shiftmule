@@ -80,7 +80,8 @@ def record_run(manifest: dict) -> Path | None:
         run_json.chmod(0o600)
         ledger.append_event(
             {"kind": "playbook_run", "run_id": manifest["run_id"], "playbook": manifest["playbook"],
-             "rc": manifest["rc"], "dry_run": manifest["dry_run"], "hosts": len(manifest["hosts"]),
+             "rc": manifest["rc"], "dry_run": manifest["dry_run"], "mode": manifest.get("mode", "apply"),
+             "hosts": len(manifest["hosts"]),
              "run_json_sha256": hashlib.sha256(run_json.read_bytes()).hexdigest()},
             ts=manifest["finished_at"], root=root)
         return run_json
@@ -173,7 +174,7 @@ def run_hosts(path: str | None, *, inventory: str | None = None, cli_vars: list[
 
 def run_playbook(path: str, *, inventory: str | None = None, cli_vars: list[str] | None = None,
                  limit: str | None = None, apply_mode: bool = False, assume_yes: bool = False,
-                 forks: int = 1, quiet: bool = False, record: bool = True) -> int:
+                 forks: int = 1, quiet: bool = False, record: bool = True, assess: bool = False) -> int:
     sink = Sink(quiet)
     inv = _inventory(inventory, Sink())
     if inv is None:
@@ -183,7 +184,7 @@ def run_playbook(path: str, *, inventory: str | None = None, cli_vars: list[str]
         return 1
     try:
         runner = Runner(doc, path, inventory=inv, cli_vars=parse_vars(cli_vars),
-                        apply_mode=apply_mode, assume_yes=assume_yes, quiet=quiet)
+                        apply_mode=apply_mode, assume_yes=assume_yes, quiet=quiet, assess=assess)
         hosts = runner.hosts(limit)
     except (InventoryError, TemplateError, ValueError) as exc:
         Sink().err(str(exc))
@@ -191,13 +192,14 @@ def run_playbook(path: str, *, inventory: str | None = None, cli_vars: list[str]
     if not hosts:
         Sink().err("no host matches %r in %s" % (limit, path))
         return EX_USAGE
-    sink.head1("shiftmule %s — %s" % ("apply" if apply_mode else "dry run", doc.get("name", path)))
+    assess = runner.assess
+    sink.head1("shiftmule %s — %s" % ("apply" if apply_mode else ("assess" if assess else "dry run"), doc.get("name", path)))
     if doc.get("description"):
         sink.info(doc["description"])
     started = datetime.now(timezone.utc).strftime(TS_FORMAT)
     rc = runner.run(hosts, forks=forks)
     runner.summary()
-    if apply_mode and record:
+    if (apply_mode or assess) and record:
         written = record_run(runner.manifest(rc, started, datetime.now(timezone.utc).strftime(TS_FORMAT)))
         if written:
             sink.log("  %srun record: %s (chained into the audit ledger)%s" % (sink.c["dim"], written, sink.c["rst"]))

@@ -12,16 +12,15 @@ installing or learning a platform.
 - teams that want access to expire by itself (SSH certificates)
 - environments where every run must be provable later (audit ledger)
 - file deployments that need drift detection, convergence and rollback (plans)
+- configuration baselines you must assess and enforce, tagged to NIST 800-53 or
+  CMS ARS controls ([resources](resources.md))
 - air-gapped networks: one dependency, and a single-file build without `pip`
 
 ## Not the best fit
 
-- configuration management with hundreds of resource types — there are seven
-  task types and no module ecosystem, on purpose
 - playbooks that need loops, roles, handlers or templated config files
 - hosts that are not reachable by SSH (Windows without OpenSSH, network gear)
-- package management beyond `apt` (`package` is Debian/Ubuntu only; use `shell`
-  elsewhere)
+- package managers other than apt, dnf and yum (use `shell` for those)
 - event-driven or pull-based automation: ShiftMule only pushes, when you run it
 - people who never want to touch a shell (a Semaphore front end can be rendered,
   but the CLI is the product)
@@ -32,12 +31,13 @@ installing or learning a platform.
 | --- | --- | --- |
 | Default mode | dry run; `--apply` to execute | execute; `--check` to dry-run |
 | On the target | shell, rsync, sshd | Python |
-| Surface to learn | seven task types | thousands of modules |
+| Surface to learn | six actions and eight resource types | thousands of modules |
 | Templating | small strict expressions; undefined is an error | full Jinja2 |
 | Unreachable host | `ping` says why and how to fix it | `UNREACHABLE!` and the ssh error |
 | Jump server | `jump: bastion` | `ansible_ssh_common_args` |
 | Certificates | built in: `shiftmule ca` | bring your own |
 | Run record | hash-chained ledger, built in | callback plugins or AWX |
+| Read-only compliance check | `--assess`: connects, changes nothing, exits 3 on drift | `--check` (module support varies) |
 | Roles, loops, handlers, modules, Windows | no | yes |
 
 If the right-hand column's last row is what you need, use Ansible.

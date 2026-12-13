@@ -66,6 +66,7 @@ nav:
       - Troubleshooting: troubleshooting.md
   - Orchestrate hosts:
       - Playbooks: playbooks.md
+      - Resources: resources.md
       - SSH access: ssh-access.md
       - Scheduling and triggers: scheduling.md
   - Deploy files:

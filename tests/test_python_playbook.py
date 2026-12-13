@@ -200,7 +200,7 @@ def test_lint_catches_structure_and_warns_about_delete(inv: Inventory) -> None:
     text = "\n".join(problems)
     assert "unknown key 'bogus'" in text and "exactly one task type" in text
     assert "local does not support become" in text and "unsupported filter 'nope'" in text
-    assert "only state 'present'" in text
+    assert any("state: absent REMOVES packages" in n for n in notes)
     assert any("delete: true removes files" in n for n in notes)
 
 

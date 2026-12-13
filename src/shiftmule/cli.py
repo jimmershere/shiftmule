@@ -105,6 +105,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("-i", "--inventory", help=inv_help)
     run.add_argument("--apply", "--execute", dest="apply", action="store_true", help="Actually contact the hosts and execute.")
     run.add_argument("--check", dest="apply", action="store_false", help="Explicit dry run (the default).")
+    run.add_argument("--assess", action="store_true",
+                     help="Connect read-only and report each resource as compliant or drifted. Changes nothing. Exit 3 on drift.")
     run.add_argument("--limit", "--host", dest="limit", help="Only these hosts (name, group, glob or comma list).")
     run.add_argument("--var", action="append", default=[], metavar="K=V", help="Set or override a variable (repeatable).")
     run.add_argument("--forks", type=int, default=1, help="Hosts to run at once (default 1: readable, in order).")
@@ -437,7 +439,7 @@ def _main() -> int:
     if args.command == "run":
         return run_playbook(args.playbook, inventory=args.inventory, cli_vars=args.var, limit=args.limit,
                             apply_mode=args.apply, assume_yes=args.yes, forks=args.forks, quiet=args.quiet,
-                            record=not args.no_record)
+                            record=not args.no_record, assess=args.assess)
     if args.command == "lint":
         return run_lint(args.playbooks, inventory=args.inventory)
     if args.command == "hosts":

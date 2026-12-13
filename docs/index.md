@@ -33,7 +33,8 @@ More clips and screenshots: [See it run](tour.md).
 - **Dry run is the default.** Every command prints what it would do. `--apply` executes.
 - **Failures explain themselves.** `ping` tells you why a host is unreachable and what to do about it.
 - **Every applied run is recorded.** Runs are hash-chained into an audit ledger that `audit verify` can check.
-- **Small on purpose.** Seven task types and one runtime dependency (PyYAML). A single-file build exists for air-gapped networks.
+- **Baselines you can assess.** Resource tasks describe a state; `--assess` reports compliant or drifted without changing anything, tagged to NIST 800-53 and CMS ARS controls.
+- **One runtime dependency** (PyYAML). A single-file build exists for air-gapped networks.
 
 Not sure it fits? [When to use ShiftMule](when-to-use-shiftmule.md) says where it
 does not, and compares it with Ansible.
@@ -61,6 +62,7 @@ Then follow the [Quickstart](quickstart.md).
 
 ## Orchestrate hosts
 - [Playbooks](playbooks.md) — task types, expressions, run records
+- [Resources](resources.md) — state-describing tasks, `--assess`, control tags, a starter baseline
 - [SSH access](ssh-access.md) — inventory, keys, jump servers, certificates
 - [Scheduling & triggers](scheduling.md)
 

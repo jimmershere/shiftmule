@@ -64,7 +64,8 @@ Details: **[docs/ssh-access.md](docs/ssh-access.md)**.
 
 ## What's inside
 
-- **Playbooks and ad-hoc commands** — `run`, `lint`, `hosts`, `exec`, `ping`, `start`: seven task types and a strict `{{ expression }}` language. Dry run is the default; `--apply` executes.
+- **Playbooks and ad-hoc commands** — `run`, `lint`, `hosts`, `exec`, `ping`, `start`: six actions and a strict `{{ expression }}` language. Dry run is the default; `--apply` executes.
+- **Resources and baselines** — `file`, `line`, `sysctl`, `service`, `package`, `user`, `group`, `mount` describe a state; ShiftMule changes only what differs. `run --assess` connects read-only and reports compliant or drifted, with NIST 800-53 / CMS ARS control tags in the run record. See [docs/resources.md](docs/resources.md).
 - **Inventory, jump servers, certificates** — hosts and groups named once; `jump:` for bastions; `shiftmule ca` for an SSH certificate authority.
 - **Desired-state deploy and repair** — `plan`, `deploy`, `rollback`; `deploy --check` detects drift and a converge run repairs only what moved, content-addressed by sha256.
 - **Tamper-evident audit ledger** — every applied run is hash-chained and Merkle-rooted. `audit verify` recomputes the chain, `audit prove` gives an inclusion proof, `audit emit` POSTs a signed receipt.

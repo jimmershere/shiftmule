@@ -21,6 +21,10 @@ Contract:
 * ``become: true`` means ``sudo -n``. A password is never typed or stored.
 * **Honest counting.** ``shell`` cannot know whether it changed anything, so it
   reports ``ran`` unless the task says so with ``changed_when``.
+* **Resources describe state.** ``file``, ``line``, ``sysctl``, ``service``,
+  ``package``, ``user``, ``group`` and ``mount`` probe first and change only
+  what differs. ``--assess`` runs the probes alone: it connects, reads, and
+  reports each resource as compliant or drifted without changing anything.
 """
 
 from __future__ import annotations
@@ -40,14 +44,17 @@ from datetime import datetime, timezone
 import yaml
 
 from .inventory import Host, Inventory, InventoryError
+from .resources import RESOURCE_TYPES, lint_controls, lint_resource, parse_state, plan_resource
 from .template import _TMPL_RE, TemplateError, coerce_scalar, parse_expr, render, render_deep, stringify
 
-TASK_TYPES = ("sync", "shell", "local", "fetch", "pause", "debug", "package")
-TASK_ATTRS = ("name", "register", "become", "ignore_errors", "when", "timeout", "changed_when")
+ACTION_TYPES = ("sync", "shell", "local", "fetch", "pause", "debug")
+TASK_TYPES = ACTION_TYPES + RESOURCE_TYPES
+TASK_ATTRS = ("name", "register", "become", "ignore_errors", "when", "timeout", "changed_when", "controls")
 HOST_KEYS = ("name", "address", "user", "port", "jump", "identity", "certificate", "host_key_checking")
 TOP_KEYS = ("name", "description", "hosts", "vars", "tasks")
 IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 BUILTIN_NAMES = {"host", "now"}
+EX_DRIFT = 3  # --assess found at least one resource that is not as described
 
 SUDO_HINTS = ("password is required", "no tty present", "a terminal is required",
               "not allowed to execute", "may not run sudo")
@@ -259,12 +266,10 @@ def lint_playbook(doc: dict, path: str, inventory: Inventory | None = None) -> t
                 _mapping_keys(problems, "%s: debug" % w, body, ("msg",), ("msg",))
             elif not isinstance(body, str):
                 problems.append("%s: debug must be a mapping with 'msg', or a string" % w)
-        elif kind == "package":
-            if _mapping_keys(problems, "%s: package" % w, body, ("name", "state"), ("name",)):
-                if body.get("state", "present") != "present":
-                    problems.append("%s: package: only state 'present' is supported "
-                                    "(removal is not reversible; do it by hand)" % w)
-                notes.append("%s: installs packages with apt-get; needs --apply and passwordless sudo" % w)
+        elif kind in RESOURCE_TYPES:
+            lint_resource(kind, problems, notes, w, body, t)
+        if "controls" in t:
+            lint_controls(problems, w, t["controls"])
 
     _check_templates(doc, os.path.basename(path), problems)
 
@@ -334,15 +339,16 @@ def capture(argv: list[str], timeout: float | None = None) -> tuple[int, str, st
 class TaskResult:
     name: str
     kind: str
-    status: str  # changed | ran | ok | skipped | planned | failed | ignored
+    status: str  # changed | ran | ok | skipped | planned | failed | ignored | compliant | drift | unchecked
     rc: int = 0
     seconds: float = 0.0
+    controls: tuple = ()
 
 
 @dataclass(slots=True)
 class HostResult:
     host: str
-    status: str = "ok"  # ok | changed | failed | unreachable | planned
+    status: str = "ok"  # ok | changed | failed | unreachable | planned | compliant | drift
     tasks: list[TaskResult] = field(default_factory=list)
 
     def count(self, status: str) -> int:
@@ -351,12 +357,14 @@ class HostResult:
 
 class Runner:
     def __init__(self, doc: dict, path: str, *, inventory: Inventory | None = None, cli_vars: dict | None = None,
-                 apply_mode: bool = False, assume_yes: bool = False, quiet: bool = False) -> None:
+                 apply_mode: bool = False, assume_yes: bool = False, quiet: bool = False,
+                 assess: bool = False) -> None:
         self.doc = doc
         self.path = path
         self.inventory = inventory or Inventory()
         self.cli_vars = cli_vars or {}
         self.apply = apply_mode
+        self.assess = assess and not apply_mode
         self.yes = assume_yes
         self.quiet = quiet
         self.now = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -443,7 +451,7 @@ class Runner:
         result = HostResult(host=host.name)
         route = self.inventory.route(host)
         sink.head1("%s  %s%s" % (host.name, host.target, "  via %s" % route if host.jump else ""))
-        if self.apply and not self.reachable(host, sink):
+        if (self.apply or self.assess) and not self.reachable(host, sink):
             result.status = "unreachable"
             return result
         ctx = self.base_ctx()
@@ -452,18 +460,25 @@ class Runner:
             kind = [k for k in task if k in TASK_TYPES][0]
             label = task.get("name") or "%s task %d" % (kind, i + 1)
             where = "tasks[%d] (%s)" % (i, label)
+            controls = tuple(task.get("controls") or ())
             started = time.monotonic()
             try:
                 if not self.gate(task, ctx, where):
                     sink.skip("%s (when is false)" % label)
-                    result.tasks.append(TaskResult(label, kind, "skipped"))
+                    result.tasks.append(TaskResult(label, kind, "skipped", controls=controls))
                     continue
-                sink.head2(label)
+                if self.assess and kind not in RESOURCE_TYPES:
+                    sink.skip("%s (%s is an action, not a resource: not assessed)" % (label, kind))
+                    self.record(task, ctx, 0, "", "", dry_run=True)
+                    result.tasks.append(TaskResult(label, kind, "unchecked", controls=controls))
+                    continue
+                sink.head2(label + ("  %s[%s]%s" % (sink.c["dim"], ", ".join(controls), sink.c["rst"]) if controls else ""))
                 body = render_deep(task[kind], ctx, where)
                 timeout = task.get("timeout")
                 if timeout is not None:
                     timeout = int(render(timeout, ctx, where + ".timeout"))
-                rc, status = getattr(self, "task_" + kind)(body, task, ctx, host, timeout, bool(task.get("become")), label, sink)
+                handler = self.task_resource if kind in RESOURCE_TYPES else getattr(self, "task_" + kind)
+                rc, status = handler(body, task, ctx, host, timeout, bool(task.get("become")), label, sink)
                 if rc == 0 and status in ("ran", "ok") and "changed_when" in task and self.apply:
                     status = "changed" if render(task["changed_when"], ctx, where + ".changed_when") else "ok"
             except TemplateError as exc:
@@ -473,14 +488,16 @@ class Runner:
             if rc != 0:
                 if task.get("ignore_errors"):
                     sink.warn("%s failed (rc=%s) — ignore_errors: true, continuing" % (label, rc))
-                    result.tasks.append(TaskResult(label, kind, "ignored", rc, seconds))
+                    result.tasks.append(TaskResult(label, kind, "ignored", rc, seconds, controls))
                     continue
                 sink.err("%s failed (rc=%s) — stopping this host" % (label, rc))
-                result.tasks.append(TaskResult(label, kind, "failed", rc, seconds))
+                result.tasks.append(TaskResult(label, kind, "failed", rc, seconds, controls))
                 result.status = "failed"
                 return result
-            result.tasks.append(TaskResult(label, kind, status, rc, seconds))
-        if not self.apply:
+            result.tasks.append(TaskResult(label, kind, status, rc, seconds, controls))
+        if self.assess:
+            result.status = "drift" if result.count("drift") else "compliant"
+        elif not self.apply:
             result.status = "planned"
         elif result.count("changed"):
             result.status = "changed"
@@ -591,28 +608,47 @@ class Runner:
         self._tail_err(sink, errout or out)
         return rc, "failed"
 
-    def task_package(self, body, task, ctx, host, timeout, become, label, sink):
-        names = body["name"]
-        names = [names] if isinstance(names, str) else [str(n) for n in names]
-        quoted = " ".join(shlex.quote(n) for n in names)
-        check = "dpkg-query -W -f='${db:Status-Status}\\n' %s 2>/dev/null | grep -cx installed" % quoted
-        install = "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends %s" % quoted
-        if not self.apply:
-            sink.dry(shown(self.remote_argv(host, install, True)))
-            sink.dry("  (skipped when dpkg reports all %d package(s) already installed)" % len(names))
+    def task_resource(self, body, task, ctx, host, timeout, become, label, sink):
+        """Probe; in --assess report; in --apply change only what differs and
+        probe again to prove it."""
+        kind = [k for k in task if k in RESOURCE_TYPES][0]
+        plan = plan_resource(kind, body, host)
+        probe_become = become if plan.probe_become is None else plan.probe_become
+        enforce_become = become if plan.enforce_become is None else plan.enforce_become
+        sudo = " (sudo)" if enforce_become else ""
+        if plan.refuse:
+            sink.err(plan.refuse)
+            return 1, "failed"
+        if not (self.apply or self.assess):
+            sink.dry("%s: ensure %s" % (kind, plan.want))
+            sink.dry("  reads the current state first; changes%s only what differs. "
+                     "See it without changing anything: --assess" % sudo)
+            self.record(task, ctx, 0, "", "", dry_run=True)
             return 0, "planned"
-        rc, out, _ = self.remote(host, check, False, sink, timeout)
-        if rc == 0 and out.strip() == str(len(names)):
-            sink.skip("packages present: %s (already correct)" % " ".join(names))
-            return 0, "ok"
-        sink.info("$ %s" % install)
-        rc, out, errout = self.remote(host, install, True, sink, timeout)
+        rc, out, errout = self.remote(host, plan.probe, probe_become, sink, timeout)
+        state, why = parse_state(out) if rc == 0 else ("error", "")
+        if state == "error":
+            self._tail_err(sink, errout or why)
+            return rc or 1, "failed"
+        if state == "ok":
+            sink.ok("%s: %s (%s)" % (kind, plan.want, "compliant" if self.assess else "already correct"))
+            return 0, "compliant" if self.assess else "ok"
+        if self.assess:
+            sink.warn("%s: %s — DRIFT: %s" % (kind, plan.want, why))
+            return 0, "drift"
+        sink.info("%s: %s — was: %s" % (kind, plan.want, why))
+        rc, out, errout = self.remote(host, plan.enforce, enforce_become, sink, timeout)
         self.record(task, ctx, rc, out, errout)
-        if rc == 0:
-            sink.ok("installed: %s" % " ".join(names))
-            return 0, "changed"
-        self._tail_err(sink, errout)
-        return rc, "failed"
+        if rc != 0:
+            self._tail_err(sink, errout or out)
+            return rc, "failed"
+        rc, out, errout = self.remote(host, plan.probe, probe_become, sink, timeout)
+        state, why = parse_state(out) if rc == 0 else ("error", errout.strip())
+        if state != "ok":
+            sink.err("%s: still not as described after the change: %s" % (kind, why))
+            return rc or 1, "failed"
+        sink.ok("%s: %s (changed)" % (kind, plan.want))
+        return 0, "changed"
 
     def task_pause(self, body, task, ctx, host, timeout, become, label, sink):
         prompt = (body.get("prompt") if isinstance(body, dict) else str(body)) or "Continue?"
@@ -667,22 +703,30 @@ class Runner:
         else:
             with ThreadPoolExecutor(max_workers=forks) as pool:
                 self.results = list(pool.map(one, hosts))
-        return 1 if any(r.status in ("failed", "unreachable") for r in self.results) else 0
+        if any(r.status in ("failed", "unreachable") for r in self.results):
+            return 1
+        return EX_DRIFT if any(r.status == "drift" for r in self.results) else 0
 
     def summary(self) -> None:
         sink = Sink(self.quiet)
         c = sink.c
         sink.head2("Summary")
         glyphs = {"ok": c["grn"] + "✔", "changed": c["yel"] + "✔", "planned": c["blu"] + "·",
-                  "failed": c["red"] + "✘", "unreachable": c["red"] + "✘"}
+                  "failed": c["red"] + "✘", "unreachable": c["red"] + "✘",
+                  "compliant": c["grn"] + "✔", "drift": c["yel"] + "▲"}
         for r in self.results:
-            if self.apply:
+            if self.assess:
+                detail = "compliant=%d drift=%d not-assessed=%d skipped=%d failed=%d" % (
+                    r.count("compliant"), r.count("drift"), r.count("unchecked"), r.count("skipped"), r.count("failed"))
+            elif self.apply:
                 detail = "changed=%d ran=%d ok=%d skipped=%d ignored=%d failed=%d" % (
                     r.count("changed"), r.count("ran"), r.count("ok"), r.count("skipped"), r.count("ignored"), r.count("failed"))
             else:
                 detail = "would run=%d skipped=%d" % (r.count("planned"), r.count("skipped"))
             sink.log("  %s%s %-16s %-11s %s" % (glyphs[r.status], c["rst"], r.host, r.status, detail))
-        if not self.apply:
+        if self.assess:
+            sink.log("  %sASSESSMENT — hosts were read, nothing was changed.%s" % (c["yel"], c["rst"]))
+        elif not self.apply:
             sink.log("  %sDRY RUN — no host was contacted. Re-run with --apply to execute.%s" % (c["yel"], c["rst"]))
 
     def manifest(self, rc: int, started: str, finished: str) -> dict:
@@ -693,12 +737,14 @@ class Runner:
             "run_id": "%s-run" % self.now,
             "playbook": self.doc.get("name"),
             "playbook_path": os.path.abspath(self.path),
-            "status": "success" if rc == 0 else "failed",
+            "status": "success" if rc == 0 else ("drift" if rc == EX_DRIFT and self.assess else "failed"),
             "rc": rc,
             "dry_run": not self.apply,
+            "mode": "apply" if self.apply else ("assess" if self.assess else "dry-run"),
             "started_at": started,
             "finished_at": finished,
             "hosts": [{"host": r.host, "status": r.status,
-                       "tasks": [{"name": t.name, "type": t.kind, "status": t.status, "rc": t.rc, "seconds": t.seconds}
+                       "tasks": [dict({"name": t.name, "type": t.kind, "status": t.status, "rc": t.rc, "seconds": t.seconds},
+                                      **({"controls": list(t.controls)} if t.controls else {}))
                                  for t in r.tasks]} for r in self.results],
         }

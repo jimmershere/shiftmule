@@ -17,7 +17,8 @@ A control node runs `shiftmule`; target hosts only need `sshd`, `python3`, `rsyn
   `logs`, `status`, `profiles`, `hooks`, `diff`, `guided`.
 - `src/shiftmule/playbook/` — playbooks: `template.py` (strict `{{ }}` expressions),
   `inventory.py` (hosts, groups, jump/certificate SSH routing), `engine.py`
-  (lint + runner). Commands: `playbook` (`run`/`lint`/`hosts`/`exec`/`ping`),
+  (lint + runner), `resources.py` (state-describing task types: a read-only
+  probe script and an enforce script each; `run --assess` runs probes only). Commands: `playbook` (`run`/`lint`/`hosts`/`exec`/`ping`),
   `ca` (SSH certificate authority), `start` (scaffold). Playbook runs are dry-run
   unless `--apply` (alias `--execute`).
 - `src/shiftmule/legacy.py` — the ONLY module that knows the former name

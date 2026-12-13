@@ -78,8 +78,10 @@ shiftmule run  playbooks/web-release.yml --limit web1 --apply    # one host firs
 shiftmule run  playbooks/web-release.yml --apply --forks 5       # then the rest, 5 at a time
 ```
 
-The seven task types — `shell`, `sync`, `fetch`, `local`, `package`, `pause`,
-`debug` — are described in [playbooks.md](playbooks.md).
+The six actions — `shell`, `sync`, `fetch`, `local`, `pause`, `debug` — are
+described in [playbooks.md](playbooks.md). Tasks that describe a state instead of
+a command (`file`, `line`, `sysctl`, `service`, `package`, `user`, `group`,
+`mount`) are in [resources.md](resources.md).
 
 ## 5. One-off commands (30 seconds)
 
@@ -106,6 +108,7 @@ are two lines of inventory each. See [ssh-access.md](ssh-access.md).
 | run without prompts (timers, CI) | `--apply --yes` |
 | see past runs | `shiftmule history` |
 | prove the run log was not edited | `shiftmule audit verify` |
+| check hosts against a baseline without changing them | `shiftmule run play.yml --assess` |
 
 ## Coming from Ansible
 
@@ -117,9 +120,8 @@ are two lines of inventory each. See [ssh-access.md](ssh-access.md).
 | `ansible web -a uptime` | `shiftmule exec web --apply -- uptime` |
 | `--limit`, `-e k=v`, `--forks` | `--limit`, `--var k=v`, `--forks` |
 | `ansible_ssh_common_args: -o ProxyJump=…` | `jump: bastion` |
-| modules, roles, collections, Jinja2 | seven task types and `{{ expression }}` — on purpose |
+| modules, roles, collections, Jinja2 | six actions, eight resource types and `{{ expression }}` |
 | Python required on targets | a shell, `rsync` and `sshd` |
 
-What ShiftMule deliberately does not have: roles, handlers, loops, a module
-ecosystem. If a playbook needs those, it has outgrown this tool — see
+What ShiftMule does not have: roles, handlers, loops. If a playbook needs those, it has outgrown this tool — see
 [when-to-use-shiftmule.md](when-to-use-shiftmule.md).

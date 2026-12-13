@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Resource task types**: `file`, `line`, `sysctl`, `service`, `user`, `group`
+  and `mount` describe a state; ShiftMule reads the host, changes only what
+  differs and reads again to confirm (`src/shiftmule/playbook/resources.py`,
+  `docs/resources.md`).
+- **`shiftmule run --assess`**: connects read-only and reports each resource as
+  compliant or drifted. Changes nothing, writes a run record, exits `3` on drift.
+- **`controls:`** task attribute: `FRAMEWORK:ID` tags (NIST SP 800-53, CMS ARS,
+  CIS) shown in output and stored in the run record.
+- `examples/baselines/linux-cm6-starter.yml`: the Linux settings the compliance
+  scanner checks, as 22 assessable, enforceable tasks.
+
+### Changed
+- `package` now also works with `dnf` and `yum`, and accepts `state: absent`
+  (previously refused). Lint notes every removal.
+- Run records and ledger events carry a `mode` (`apply`, `assess`).
+- Docs no longer describe ShiftMule as limited to seven task types.
+
 ### Documentation
 - Documentation site at <https://jimmershere.github.io/shiftmule/>, built with
   MkDocs Material from `docs/` (`mkdocs.yml`, `make docs`, `make docs-serve`) and
