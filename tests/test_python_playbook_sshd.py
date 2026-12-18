@@ -112,7 +112,7 @@ def test_certificate_login_through_a_jump_server(fleet: dict, tmp_path: Path, ca
     assert "control -> jump -> target" in out and "2 reachable, 0 unreachable" in out
 
     (tmp_path / "src").mkdir()
-    (tmp_path / "src" / "hello.txt").write_text("union made\n")
+    (tmp_path / "src" / "hello.txt").write_text("leave a record\n")
     (tmp_path / "play.yml").write_text(
         "name: e2e\nhosts: target\ntasks:\n"
         f"  - name: push\n    sync: {{src: {tmp_path}/src/, dest: {tmp_path}/landed}}\n"
@@ -120,8 +120,8 @@ def test_certificate_login_through_a_jump_server(fleet: dict, tmp_path: Path, ca
         "  - name: say\n    debug: \"got {{ got.stdout }}\"\n", encoding="utf-8")
     assert pb_cmd.run_playbook("play.yml", apply_mode=True) == 0
     out = capfd.readouterr().out
-    assert "got union made" in out and "item(s) changed" in out
-    assert (tmp_path / "landed" / "hello.txt").read_text() == "union made\n"
+    assert "got leave a record" in out and "item(s) changed" in out
+    assert (tmp_path / "landed" / "hello.txt").read_text() == "leave a record\n"
     assert pb_cmd.run_playbook("play.yml", apply_mode=True) == 0
     assert "already in sync" in capfd.readouterr().out  # second run converges to a no-op
 
