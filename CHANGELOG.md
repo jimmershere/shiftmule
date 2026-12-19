@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Tutorial: configure a fleet of 25 Linux servers** (`docs/tutorial-fleet-of-25.md`,
+  files in `examples/tutorials/fleet-of-25/`): inventory generator with a
+  rehearsal mode (25 entries on one machine, each in its own folder), a
+  seven-task baseline, assess / canary / fleet apply, drift and repair, and the
+  run record. All output on the page was captured from real runs.
 - **Resource task types**: `file`, `line`, `sysctl`, `service`, `user`, `group`
   and `mount` describe a state; ShiftMule reads the host, changes only what
   differs and reads again to confirm (`src/shiftmule/playbook/resources.py`,

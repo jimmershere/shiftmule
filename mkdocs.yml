@@ -61,6 +61,7 @@ nav:
       - See it run: tour.md
       - Learn in ten minutes: learn.md
       - Quickstart: quickstart.md
+      - "Tutorial: a fleet of 25 servers": tutorial-fleet-of-25.md
       - Setup guide: setup-guide.md
       - When to use ShiftMule: when-to-use-shiftmule.md
       - Troubleshooting: troubleshooting.md
