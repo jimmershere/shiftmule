@@ -56,6 +56,7 @@ Then follow the [Quickstart](quickstart.md).
 - [See it run](tour.md) — short videos and screenshots of setup and a first run
 - [Learn ShiftMule in ten minutes](learn.md)
 - [Quickstart](quickstart.md)
+- [Tutorial: configure a fleet of 25 Linux servers](tutorial-fleet-of-25.md)
 - [Setup guide](setup-guide.md)
 - [Troubleshooting](troubleshooting.md)
 - [When to use ShiftMule](when-to-use-shiftmule.md)

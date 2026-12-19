@@ -105,6 +105,7 @@ Debian/RPM packages and a pip-free zipapp for air-gapped networks are under
 | Read | For |
 | --- | --- |
 | [docs/learn.md](docs/learn.md) | The ten-minute introduction and cheat sheet |
+| [docs/tutorial-fleet-of-25.md](docs/tutorial-fleet-of-25.md) | A worked tutorial: one baseline on 25 servers, with drift detection |
 | [docs/playbooks.md](docs/playbooks.md) | Task types, attributes, expressions, run records |
 | [docs/ssh-access.md](docs/ssh-access.md) | Inventory, keys, jump servers, certificates |
 | [docs/commands.md](docs/commands.md) | Every command, option, exit code and environment variable |

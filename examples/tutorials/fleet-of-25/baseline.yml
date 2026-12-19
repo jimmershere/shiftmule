@@ -1,0 +1,55 @@
+# baseline.yml — the same small baseline on every server in the fleet.
+#
+#   shiftmule lint baseline.yml
+#   shiftmule run  baseline.yml                  dry run: connects to nothing
+#   shiftmule run  baseline.yml --assess         read-only: what has drifted?
+#   shiftmule run  baseline.yml --apply          change only what differs
+#
+# Every path starts with {{ host.root }}. In a rehearsal inventory that is a scratch
+# folder per server; in a live inventory it is "" and these are the real files.
+name: baseline
+description: Fleet baseline — shared files, role marker, SSH hardening.
+hosts: all
+tasks:
+  - name: fleet config directory
+    file: {path: "{{ host.root }}/etc/fleet", state: directory, mode: "0755"}
+    become: true
+
+  - name: ssh drop-in directory
+    file: {path: "{{ host.root }}/etc/ssh/sshd_config.d", state: directory, mode: "0755"}
+    become: true
+
+  # rsync copies the modes and owners it finds in files/, every run. So the shared
+  # files get a folder of their own, and no later task sets a mode inside it.
+  - name: shared files (banner and fleet settings)
+    sync: {src: files/, dest: "{{ host.root }}/etc/fleet/shared/"}
+    become: true
+
+  - name: role marker
+    line:
+      path: "{{ host.root }}/etc/fleet/role"
+      regexp: "^role="
+      line: "role={{ host.role }}"
+      create: true
+    become: true
+
+  - name: no root login over SSH
+    line:
+      path: "{{ host.root }}/etc/ssh/sshd_config.d/60-fleet.conf"
+      regexp: "^#?[[:space:]]*PermitRootLogin[[:space:]]"
+      line: "PermitRootLogin no"
+      create: true
+    become: true
+    controls: ["NIST_SP_800_53:AC-17"]
+
+  - name: no password login over SSH
+    line:
+      path: "{{ host.root }}/etc/ssh/sshd_config.d/60-fleet.conf"
+      regexp: "^#?[[:space:]]*PasswordAuthentication[[:space:]]"
+      line: "PasswordAuthentication no"
+    become: true
+    controls: ["NIST_SP_800_53:IA-2"]
+
+  - name: ssh drop-in is root's, and only root's to write
+    file: {path: "{{ host.root }}/etc/ssh/sshd_config.d/60-fleet.conf", owner: root, group: root, mode: "0644"}
+    become: true
