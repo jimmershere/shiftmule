@@ -42,3 +42,103 @@ jobs:
 
       - name: Run quality and security gates
         run: make quality
+
+  oracle-linux:
+    name: Suite on Oracle Linux ${{ matrix.ol }} (control node)
+    runs-on: ubuntu-latest
+    container: oraclelinux:${{ matrix.ol }}
+    strategy:
+      fail-fast: false
+      matrix:
+        ol: ["8", "9"]
+
+    steps:
+      # git must be present before checkout, or the action falls back to a
+      # tarball and the security check has no repository to list.
+      - name: Install Python 3.12 and the tools the suite uses
+        run: dnf -y install python3.12 python3.12-pip git make rsync openssh-clients openssh-server findutils diffutils sudo which tar gzip
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      # The workspace belongs to the runner's user and the container runs as
+      # root, so git refuses the checkout until told it is safe. The security
+      # check lists tracked files with git.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Launcher runs on a fresh python3.12 (the platform python3 is too old)
+        run: |
+          cat /etc/oracle-release
+          python3 --version || echo "no python3 on PATH"
+          bin/shiftmule --version
+          bin/shiftmule yard --help
+
+      - name: Install development dependencies
+        run: |
+          python3.12 -m venv .venv
+          .venv/bin/python -m pip install -e '.[dev]'
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+
+      - name: Run compile + baseline shell regression suite
+        run: make test
+
+      - name: Run Python test suite
+        run: make python-test
+
+      - name: Build and run the pip-free zipapp
+        run: |
+          make zipapp
+          python3.12 dist/shiftmule.pyz --version
+
+  yard-lab:
+    name: Yard lab on ${{ matrix.runtime }} (Oracle Linux 8 and 9, Rocky 9, Ubuntu 24.04, Debian 12, Alpine)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Both runtimes the lab says it supports. podman is rootful here:
+        # systemd runs as PID 1 in five of the six hosts, which needs cgroup
+        # access a hosted runner's rootless session does not have.
+        runtime: ["sudo podman", "docker"]
+    env:
+      LAB_RUNTIME: ${{ matrix.runtime }}
+      NO_COLOR: "1"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ShiftMule
+        run: python -m pip install -e .
+
+      - name: Start six hosts
+        run: lab/yard6/lab.sh up
+
+      - name: Census, contract, gate, apply, drift, repair, evidence pack
+        run: lab/yard6/lab.sh check
+
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          lab/yard6/lab.sh status || true
+          tail -n 40 lab/yard6/.work/build-*.log || true
+          for h in ol8 ol9 rocky9 ubuntu24 debian12 alpine320; do
+            echo "== $h"; $LAB_RUNTIME logs --tail 30 "yard6-$h" || true
+          done
+
+      - name: Keep the census and the evidence pack
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: yard6-evidence-${{ matrix.runtime == 'docker' && 'docker' || 'podman' }}
+          path: |
+            lab/yard6/.shiftmule/census/
+            lab/yard6/.shiftmule/audit/packs/
+          include-hidden-files: true
+          if-no-files-found: warn

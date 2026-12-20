@@ -46,6 +46,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `examples/baselines/linux-cm6-starter.yml`: the Linux settings the compliance
   scanner checks, as 22 assessable, enforceable tasks.
 
+- **Oracle Linux 8 and 9** are tested, as RHEL-family hosts and as a control
+  node (`docs/platforms.md`). CI runs the test suite inside the official
+  `oraclelinux:8` and `oraclelinux:9` images and runs a playbook over real SSH
+  against both. No Oracle-specific code was needed. Not covered, and not
+  claimed: the Unbreakable Enterprise Kernel and SELinux in enforcing mode.
+- **yard6 lab** (`lab/yard6/`, `docs/lab-yard6.md`): six containers with their
+  own `sshd` — Oracle Linux 8 and 9, Rocky Linux 9, Ubuntu 24.04, Debian 12 and
+  Alpine 3.20 — for trying census, contract, the change gate, drift and the
+  evidence pack. `./lab.sh check` runs the whole walkthrough with assertions;
+  CI runs it on every pull request and keeps the census and the pack.
+
 ### Changed
 - Playbook ledger events gain `change`, `needs`, `applied`, `skipped` and
   `failed` when a run uses `--change` or `needs:`; events from runs that use
@@ -57,6 +68,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   any host under `--strict-contract`.
 
 ### Fixed
+- `bin/shiftmule` (the source-tree launcher) no longer assumes `python3` is new
+  enough. On RHEL-family systems, Oracle Linux included, `python3` is 3.6 or
+  3.9 and the launcher died with a traceback. It now uses `python3` when that
+  is 3.12+, otherwise `python3.12` or newer by name, falls back to the vendored
+  PyYAML when the interpreter has none, and otherwise says what to install.
+  `SHIFTMULE_PYTHON` overrides the choice.
 - Two playbook runs recorded in the same second no longer share a run
   directory. The later run used to overwrite the first run's `run.json`, which
   left the earlier ledger entry pointing at a record with a different hash.
