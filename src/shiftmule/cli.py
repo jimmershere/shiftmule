@@ -32,6 +32,7 @@ from .commands.schedule import run_schedule
 from .commands.start import run_start
 from .commands.status import run_status
 from .commands.ui import run_ui
+from .commands.yard import run_census, run_contract
 
 def print_command_reference() -> None:
     print(
@@ -42,11 +43,13 @@ Usage:
   Playbooks and ad-hoc work (start here — docs/learn.md):
   shiftmule start [--hosts CSV] [--user NAME] [--jump HOST] [--certificate]
   shiftmule ping [PATTERN]
-  shiftmule run PLAYBOOK [--apply] [--limit PATTERN] [--var K=V] [--forks N] [--yes]
+  shiftmule run PLAYBOOK [--apply] [--assess] [--change ID] [--strict-contract] [--limit PATTERN] [--var K=V] [--forks N] [--yes]
   shiftmule lint PLAYBOOK...
   shiftmule hosts [PLAYBOOK]
   shiftmule exec PATTERN [--apply] [--become] -- COMMAND
   shiftmule ca <init|trust|sign|status> [--execute]
+  shiftmule yard census [PATTERN] [--forks N]
+  shiftmule yard contract PLAYBOOK [--probe] [--strict-contract]
 
   Deploy control plane:
   shiftmule init [--import PATH] [--force] [--project NAME] [--guided]
@@ -70,7 +73,7 @@ Usage:
   shiftmule schedule <add|list|remove|doctor> [options]
   shiftmule rollback RUN_ID [--execute]
   shiftmule gc [--keep N] [--max-age-days D] [--execute]
-  shiftmule audit <verify|root|show|prove|emit> [--run-id ID] [--to URL] [--hmac-key-ref REF]
+  shiftmule audit <verify|root|show|prove|emit|pack> [--run-id ID] [--to URL] [--hmac-key-ref REF] [--change ID]
   shiftmule ui semaphore-render --db-host HOST --db-password-ref REF [--key-custody shiftmule|vault|semaphore]
   shiftmule help"""
     )
@@ -113,6 +116,11 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("-y", "--yes", action="store_true", help="Never prompt: auto-answer `pause` gates.")
     run.add_argument("-q", "--quiet", action="store_true")
     run.add_argument("--no-record", action="store_true", help="Do not write a run record or ledger entry.")
+    run.add_argument("--change", metavar="ID",
+                     help="Change id to stamp on the run record and ledger entry (e.g. CHG-10482). "
+                          "Required for --apply when policy.require_change is on.")
+    run.add_argument("--strict-contract", dest="strict_contract", action="store_true",
+                     help="Exit 4 if the playbook's needs: contract skipped any host.")
 
     lint = sub.add_parser("lint", help="Validate playbooks: structure, hosts and every {{ expression }}.")
     lint.add_argument("playbooks", nargs="+")
@@ -131,6 +139,27 @@ def build_parser() -> argparse.ArgumentParser:
     exec_cmd.add_argument("--apply", "--execute", dest="apply", action="store_true")
     exec_cmd.add_argument("--become", action="store_true", help="Run under sudo -n.")
     exec_cmd.add_argument("--forks", type=int, default=5)
+    exec_cmd.add_argument("--change", metavar="ID",
+                          help="Change id; required for --apply when policy.require_change is on. A stamped run is recorded.")
+
+    yard = sub.add_parser("yard", help="Know which hosts can take a playbook: census and contract. Read-only.")
+    yard_sub = yard.add_subparsers(dest="yard_command", required=True)
+    y_census = yard_sub.add_parser("census", help="Ask every host what it is with one POSIX script. Writes nothing on the host.")
+    y_census.add_argument("pattern", nargs="?", default="all", help="Host, group, glob, comma list, or 'all'.")
+    y_census.add_argument("-i", "--inventory", help=inv_help)
+    y_census.add_argument("--forks", type=int, default=8, help="Hosts to ask at once (default 8).")
+    y_census.add_argument("--no-record", action="store_true", help="Print only: keep no postcards and no ledger entry.")
+    y_contract = yard_sub.add_parser("contract", help="Show which hosts have every command a playbook's needs: lists.")
+    y_contract.add_argument("playbook")
+    y_contract.add_argument("-i", "--inventory", help=inv_help)
+    y_contract.add_argument("--limit", help="Only these hosts.")
+    y_contract.add_argument("--var", action="append", default=[], metavar="K=V")
+    y_contract.add_argument("--forks", type=int, default=8)
+    y_contract.add_argument("--probe", action="store_true", help="Ask every host now, even if a census postcard from this shift exists.")
+    y_contract.add_argument("--max-age", dest="max_age", type=float, default=12.0, metavar="HOURS",
+                            help="How old a census postcard may be and still count as this shift (default 12).")
+    y_contract.add_argument("--strict-contract", dest="strict_contract", action="store_true",
+                            help="Exit 4 if any host is refused.")
 
     ca = sub.add_parser("ca", help="SSH certificate authority: short-lived certificates instead of scattered keys.")
     ca_sub = ca.add_subparsers(dest="ca_command", required=True)
@@ -358,6 +387,9 @@ def build_parser() -> argparse.ArgumentParser:
     a_emit = audit_sub.add_parser("emit", help="POST a signed receipt (root/head/count) to a collector over HTTPS.")
     a_emit.add_argument("--to", dest="to_url", required=True, help="Collector URL (https).")
     a_emit.add_argument("--dry-run", action="store_true", help="Print the receipt instead of sending it.")
+    a_pack = audit_sub.add_parser("pack", help="Write one HTML evidence pack for a change id. No command output, no secrets.")
+    a_pack.add_argument("--change", required=True, metavar="ID", help="Change id, as given to run --change.")
+    a_pack.add_argument("--out", default=None, metavar="PATH", help="Where to write (default: .shiftmule/audit/packs/ID.html).")
     for ap in (audit_sub.choices["verify"], a_emit):
         ap.add_argument("--hmac-key-ref", dest="hmac_key_ref", default=None,
                         help="Secret reference (env://, delinea://, ...) for the HMAC signing key.")
@@ -439,7 +471,8 @@ def _main() -> int:
     if args.command == "run":
         return run_playbook(args.playbook, inventory=args.inventory, cli_vars=args.var, limit=args.limit,
                             apply_mode=args.apply, assume_yes=args.yes, forks=args.forks, quiet=args.quiet,
-                            record=not args.no_record, assess=args.assess)
+                            record=not args.no_record, assess=args.assess, change=args.change,
+                            profile=args.profile, strict_contract=args.strict_contract)
     if args.command == "lint":
         return run_lint(args.playbooks, inventory=args.inventory)
     if args.command == "hosts":
@@ -447,7 +480,12 @@ def _main() -> int:
     if args.command == "exec":
         command = exec_tail or args.remote_command
         return run_exec(args.pattern, command, inventory=args.inventory, become=args.become,
-                        apply_mode=args.apply, forks=args.forks)
+                        apply_mode=args.apply, forks=args.forks, change=args.change, profile=args.profile)
+    if args.command == "yard":
+        if args.yard_command == "census":
+            return run_census(args.pattern, inventory=args.inventory, forks=args.forks, record=not args.no_record)
+        return run_contract(args.playbook, inventory=args.inventory, cli_vars=args.var, limit=args.limit,
+                            probe=args.probe, strict=args.strict_contract, forks=args.forks, max_age_hours=args.max_age)
     if args.command == "ca":
         return run_ca(args.ca_command, ca_dir=args.ca_dir, pattern=getattr(args, "pattern", "all"),
                       pubkey=getattr(args, "pubkey", None), principals=getattr(args, "principals", None),
@@ -523,7 +561,8 @@ def _main() -> int:
         return run_audit(args.audit_command,
                          run_id=getattr(args, "run_id", None), seq=getattr(args, "seq", None),
                          to_url=getattr(args, "to_url", None), hmac_key_ref=getattr(args, "hmac_key_ref", None),
-                         limit=getattr(args, "limit", 10), dry_run=getattr(args, "dry_run", False))
+                         limit=getattr(args, "limit", 10), dry_run=getattr(args, "dry_run", False),
+                         change=getattr(args, "change", None), out=getattr(args, "out", None))
     if args.command == "ui":
         return run_ui(
             args.ui_command,

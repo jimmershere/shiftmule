@@ -68,6 +68,7 @@ nav:
   - Orchestrate hosts:
       - Playbooks: playbooks.md
       - Resources: resources.md
+      - "Yard: census and contract": yard.md
       - SSH access: ssh-access.md
       - Scheduling and triggers: scheduling.md
   - Deploy files:

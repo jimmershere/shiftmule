@@ -7,6 +7,8 @@
 * ``prove``  — emit and verify an inclusion proof for one run/entry.
 * ``emit``   — POST a (optionally HMAC-signed) receipt {root, head, count} to a
   collector over HTTPS; the outbound half of the audit trail.
+* ``pack``   — write one HTML evidence pack for a change id
+  (:mod:`shiftmule.yard.pack`).
 
 The HMAC key, when used, comes from a secret reference (never a literal) and is
 resolved in memory; only signatures are ever written or sent.
@@ -21,6 +23,7 @@ from datetime import datetime, timezone
 
 from shiftmule import ledger
 from shiftmule.ledger import Signer
+from shiftmule.paths import state_root
 
 
 def _now_iso() -> str:
@@ -53,15 +56,34 @@ def _find_index(entries: list[dict], *, run_id: str | None, seq: int | None) -> 
 
 def run_audit(action: str, *, run_id: str | None = None, seq: int | None = None,
               to_url: str | None = None, hmac_key_ref: str | None = None,
-              limit: int = 10, dry_run: bool = False) -> int:
+              limit: int = 10, dry_run: bool = False, change: str | None = None, out: str | None = None) -> int:
     try:
         signer = _signer_from_ref(hmac_key_ref)
     except Exception as exc:  # noqa: BLE001 - surface ref/backend errors cleanly
         print(f"[fail] {exc}")
         return 1
+    # The same place run records go: the project when there is one, else per-user state.
+    root = state_root()
+
+    if action == "pack":
+        from shiftmule.change import DEFAULT_ID_RE
+        from shiftmule.yard import pack as pack_mod
+
+        if not change or not DEFAULT_ID_RE.match(change):
+            print("ShiftMule audit pack: --change ID is required (letters, digits and . _ : - only).")
+            return 1
+        try:
+            written = pack_mod.write(pack_mod.gather(change, root=root, generated_at=_now_iso()), root=root, out=out)
+        except pack_mod.PackError as exc:
+            print(f"[fail] {exc}")
+            return 1
+        print(f"[ok] evidence pack for {change}: {written}")
+        print("     one HTML file: change id, playbooks, task names, hosts applied and skipped, Merkle root.")
+        print("     no command output, no variables, no file contents.")
+        return 0
 
     if action == "verify":
-        result = ledger.verify_chain(signer=signer)
+        result = ledger.verify_chain(root, signer=signer)
         if result.count == 0:
             print("ShiftMule audit: ledger is empty (nothing to verify).")
             return 0
@@ -75,25 +97,26 @@ def run_audit(action: str, *, run_id: str | None = None, seq: int | None = None,
         return 1
 
     if action == "root":
-        entries = ledger.load_entries()
+        entries = ledger.load_entries(root)
         print(f"entries={len(entries)}")
-        print(f"head={ledger.head()}")
-        print(f"merkle_root={ledger.compute_root()}")
+        print(f"head={ledger.head(root)}")
+        print(f"merkle_root={ledger.compute_root(root)}")
         return 0
 
     if action == "show":
-        entries = ledger.load_entries()
+        entries = ledger.load_entries(root)
         if not entries:
             print("ShiftMule audit: ledger is empty.")
             return 0
         for e in entries[-max(1, limit):]:
             ev = e.get("event", {})
             print(f"seq={e['seq']} ts={e['ts']} hash={e['hash'][:16]}… "
-                  f"kind={ev.get('kind', '?')} run_id={ev.get('run_id', '-')}")
+                  f"kind={ev.get('kind', '?')} run_id={ev.get('run_id', '-')}"
+                  + (f" change={ev['change']}" if ev.get("change") else ""))
         return 0
 
     if action == "prove":
-        entries = ledger.load_entries()
+        entries = ledger.load_entries(root)
         idx = _find_index(entries, run_id=run_id, seq=seq)
         if idx is None:
             print("ShiftMule audit prove: no matching entry (use --run-id or --seq).")
@@ -116,13 +139,13 @@ def run_audit(action: str, *, run_id: str | None = None, seq: int | None = None,
         if not to_url:
             print("ShiftMule audit emit: --to URL is required.")
             return 1
-        entries = ledger.load_entries()
+        entries = ledger.load_entries(root)
         receipt = {
             "schema": "shiftmule.audit.receipt.v0.1",
             "generated_at": _now_iso(),
             "count": len(entries),
-            "head": ledger.head(),
-            "merkle_root": ledger.compute_root(),
+            "head": ledger.head(root),
+            "merkle_root": ledger.compute_root(root),
         }
         if signer is not None:
             receipt["sig"] = signer.sign(json.dumps(receipt, sort_keys=True, separators=(",", ":")))

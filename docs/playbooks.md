@@ -96,6 +96,21 @@ Variable precedence, lowest to highest: environment → `vars:` → `--var`.
 An undefined variable is an error, never an empty string; mark optional ones
 with `| default(...)`. `{% %}` blocks, indexing and unknown filters fail at lint.
 
+## Declaring what a playbook needs
+
+`needs:` is an optional list of commands the playbook relies on:
+
+```yaml
+name: baseline
+needs: [rsync, sha256sum, systemctl]
+hosts: all
+```
+
+With it, every run prints a matrix of hosts against commands. A host that
+lacks one is skipped and named, the others still run, and the skip is in the
+run record. Without it nothing changes. The check is `command -v`; see
+[Yard](yard.md#contract).
+
 ## Parallel runs
 
 `--forks N` runs up to N hosts at once. Each host's output is printed as one
@@ -108,7 +123,9 @@ Each `--apply` or `--assess` run writes `.shiftmule/runs/<id>-run/run.json` (own
 appends a `playbook_run` event to the Merkle [audit ledger](audit-ledger.md), so
 `shiftmule history` and `shiftmule audit verify` cover playbooks too. The record
 holds task names, statuses, return codes and timings — **never task output**,
-which may contain secrets. Outside a project (no `.shiftmule/` in the current
+which may contain secrets. A run given `--change ID` carries that id, and
+`shiftmule audit pack --change ID` turns the records for one change into a
+single HTML [evidence pack](yard.md#evidence-pack). Outside a project (no `.shiftmule/` in the current
 directory) records go to `$XDG_STATE_HOME/shiftmule` (default
 `~/.local/state/shiftmule`). `--no-record` skips it.
 

@@ -21,6 +21,12 @@ A control node runs `shiftmule`; target hosts only need `sshd`, `python3`, `rsyn
   probe script and an enforce script each; `run --assess` runs probes only). Commands: `playbook` (`run`/`lint`/`hosts`/`exec`/`ping`),
   `ca` (SSH certificate authority), `start` (scaffold). Playbook runs are dry-run
   unless `--apply` (alias `--execute`).
+- `src/shiftmule/yard/` — Yard: `census.sh` (POSIX sh, shipped as a file; keep it
+  free of bashisms and GNU-only flags) + `census.py` (postcards under
+  `.shiftmule/census/`), `contract.py` (a playbook's `needs:`, checked with
+  `command -v`), `pack.py` (`audit pack`: one HTML evidence pack per change id).
+  `src/shiftmule/change.py` is the change gate (`policy.require_change`,
+  `--change`); it fails closed. Commands: `yard census|contract`, `audit pack`.
 - `src/shiftmule/legacy.py` — the ONLY module that knows the former name
   (Local-81): `local81` command alias, `.local81/` adoption, old env vars and
   schema ids. Never write the old spelling anywhere else.

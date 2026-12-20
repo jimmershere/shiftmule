@@ -19,6 +19,9 @@ Contract:
 * **Agentless.** Targets need ``sshd``, ``rsync`` and a POSIX shell. Nothing is
   installed to support ShiftMule itself.
 * ``become: true`` means ``sudo -n``. A password is never typed or stored.
+* ``needs:`` is optional. When a playbook lists the commands it relies on, a
+  host that lacks one is skipped and named, and the others still run
+  (:mod:`shiftmule.yard.contract`). Without ``needs:`` nothing changes.
 * **Honest counting.** ``shell`` cannot know whether it changed anything, so it
   reports ``ran`` unless the task says so with ``changed_when``.
 * **Resources describe state.** ``file``, ``line``, ``sysctl``, ``service``,
@@ -46,15 +49,17 @@ import yaml
 from .inventory import Host, Inventory, InventoryError
 from .resources import RESOURCE_TYPES, lint_controls, lint_resource, parse_state, plan_resource
 from .template import _TMPL_RE, TemplateError, coerce_scalar, parse_expr, render, render_deep, stringify
+from shiftmule.yard.contract import lint_needs
 
 ACTION_TYPES = ("sync", "shell", "local", "fetch", "pause", "debug")
 TASK_TYPES = ACTION_TYPES + RESOURCE_TYPES
 TASK_ATTRS = ("name", "register", "become", "ignore_errors", "when", "timeout", "changed_when", "controls")
 HOST_KEYS = ("name", "address", "user", "port", "jump", "identity", "certificate", "host_key_checking")
-TOP_KEYS = ("name", "description", "hosts", "vars", "tasks")
+TOP_KEYS = ("name", "description", "needs", "hosts", "vars", "tasks")
 IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 BUILTIN_NAMES = {"host", "now"}
 EX_DRIFT = 3  # --assess found at least one resource that is not as described
+EX_CONTRACT = 4  # hosts were refused by the contract (all of them, or any under --strict-contract)
 
 SUDO_HINTS = ("password is required", "no tty present", "a terminal is required",
               "not allowed to execute", "may not run sudo")
@@ -209,6 +214,8 @@ def lint_playbook(doc: dict, path: str, inventory: Inventory | None = None) -> t
 
     if "vars" in doc and not isinstance(doc["vars"], dict):
         problems.append("vars: must be a mapping")
+    if "needs" in doc:
+        problems.extend(lint_needs(doc["needs"]))
 
     tasks = doc.get("tasks")
     if not isinstance(tasks, list) or not tasks:
@@ -348,8 +355,9 @@ class TaskResult:
 @dataclass(slots=True)
 class HostResult:
     host: str
-    status: str = "ok"  # ok | changed | failed | unreachable | planned | compliant | drift
+    status: str = "ok"  # ok | changed | failed | unreachable | planned | compliant | drift | skipped
     tasks: list[TaskResult] = field(default_factory=list)
+    note: str = ""      # for a skipped host: why (e.g. "missing rsync, systemctl")
 
     def count(self, status: str) -> int:
         return sum(1 for t in self.tasks if t.status == status)
@@ -358,7 +366,7 @@ class HostResult:
 class Runner:
     def __init__(self, doc: dict, path: str, *, inventory: Inventory | None = None, cli_vars: dict | None = None,
                  apply_mode: bool = False, assume_yes: bool = False, quiet: bool = False,
-                 assess: bool = False) -> None:
+                 assess: bool = False, change: str | None = None) -> None:
         self.doc = doc
         self.path = path
         self.inventory = inventory or Inventory()
@@ -369,6 +377,9 @@ class Runner:
         self.quiet = quiet
         self.now = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         self.results: list[HostResult] = []
+        self.change = change
+        # host name -> why the contract refused it. Set by the caller before run().
+        self.refused: dict[str, str] = {}
 
     # -- context ------------------------------------------------------------
     def base_ctx(self) -> dict:
@@ -690,6 +701,12 @@ class Runner:
 
         def one(host: Host) -> HostResult:
             sink = Sink(self.quiet, buffered=forks > 1)
+            if host.name in self.refused:
+                # Refused by the contract: named, not contacted, not a failure.
+                sink.head1("%s  %s" % (host.name, host.target))
+                sink.skip("skipped — %s. Nothing was run on this host." % self.refused[host.name])
+                sink.flush()
+                return HostResult(host=host.name, status="skipped", note=self.refused[host.name])
             try:
                 result = self.run_host(host, sink)
             except (TemplateError, InventoryError) as exc:
@@ -713,9 +730,11 @@ class Runner:
         sink.head2("Summary")
         glyphs = {"ok": c["grn"] + "✔", "changed": c["yel"] + "✔", "planned": c["blu"] + "·",
                   "failed": c["red"] + "✘", "unreachable": c["red"] + "✘",
-                  "compliant": c["grn"] + "✔", "drift": c["yel"] + "▲"}
+                  "compliant": c["grn"] + "✔", "drift": c["yel"] + "▲", "skipped": c["dim"] + "~"}
         for r in self.results:
-            if self.assess:
+            if r.status == "skipped":
+                detail = r.note
+            elif self.assess:
                 detail = "compliant=%d drift=%d not-assessed=%d skipped=%d failed=%d" % (
                     r.count("compliant"), r.count("drift"), r.count("unchecked"), r.count("skipped"), r.count("failed"))
             elif self.apply:
@@ -737,13 +756,16 @@ class Runner:
             "run_id": "%s-run" % self.now,
             "playbook": self.doc.get("name"),
             "playbook_path": os.path.abspath(self.path),
-            "status": "success" if rc == 0 else ("drift" if rc == EX_DRIFT and self.assess else "failed"),
+            "status": ("success" if rc == 0 else "drift" if rc == EX_DRIFT and self.assess
+                       else "incomplete" if rc == EX_CONTRACT else "failed"),
             "rc": rc,
             "dry_run": not self.apply,
             "mode": "apply" if self.apply else ("assess" if self.assess else "dry-run"),
             "started_at": started,
             "finished_at": finished,
-            "hosts": [{"host": r.host, "status": r.status,
+            **({"change": self.change} if self.change else {}),
+            **({"needs": list(self.doc["needs"])} if self.doc.get("needs") else {}),
+            "hosts": [{"host": r.host, "status": r.status, **({"note": r.note} if r.note else {}),
                        "tasks": [dict({"name": t.name, "type": t.kind, "status": t.status, "rc": t.rc, "seconds": t.seconds},
                                       **({"controls": list(t.controls)} if t.controls else {}))
                                  for t in r.tasks]} for r in self.results],

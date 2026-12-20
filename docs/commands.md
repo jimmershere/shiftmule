@@ -11,8 +11,12 @@ Orchestrate hosts (playbooks)
   shiftmule ping  [PATTERN] [-i INVENTORY] [--forks N]
   shiftmule hosts [PLAYBOOK] [-i INVENTORY] [--limit PATTERN] [--var K=V]
   shiftmule lint  PLAYBOOK... [-i INVENTORY]
-  shiftmule run   PLAYBOOK [--apply] [--limit PATTERN] [--var K=V] [--forks N] [--yes] [--quiet] [--no-record] [-i INVENTORY]
-  shiftmule exec  PATTERN [--apply] [--become] [--forks N] [-i INVENTORY] -- COMMAND
+  shiftmule run   PLAYBOOK [--apply] [--assess] [--change ID] [--strict-contract] [--limit PATTERN] [--var K=V] [--forks N] [--yes] [--quiet] [--no-record] [-i INVENTORY]
+  shiftmule exec  PATTERN [--apply] [--become] [--change ID] [--forks N] [-i INVENTORY] -- COMMAND
+
+Know the fleet first (yard)
+  shiftmule yard census   [PATTERN] [--forks N] [--no-record] [-i INVENTORY]
+  shiftmule yard contract PLAYBOOK [--probe] [--max-age HOURS] [--strict-contract] [--limit PATTERN] [--var K=V] [--forks N] [-i INVENTORY]
 
 SSH access
   shiftmule keys <ensure|check|copy> [--path PATH] [--hosts CSV] [--hosts-file PATH] [--execute]
@@ -32,7 +36,7 @@ Observe and prove
   shiftmule status
   shiftmule history [--limit N]
   shiftmule logs RUN_ID [--host NAME]
-  shiftmule audit <verify|root|show|prove|emit> [options]
+  shiftmule audit <verify|root|show|prove|emit|pack> [options]
   shiftmule pull-logs [options]
   shiftmule diag [options]
   shiftmule scan PATH... [options]
@@ -55,6 +59,8 @@ shiftmule --profile PROFILE <command>
 ```
 
 Use `--profile` to apply a profile overlay from `.shiftmule/profiles/` when the command supports it.
+For `run` and `exec` the profile's `policy:` block decides whether `--apply`
+needs a change id; see [Yard](yard.md#change-stamp).
 
 ### Rules that hold everywhere
 
@@ -75,7 +81,8 @@ Use `--profile` to apply a profile overlay from `.shiftmule/profiles/` when the 
 | `0` | Success. For a dry run: the playbook is valid and hosts resolved. |
 | `1` | A host failed or was unreachable; a playbook did not lint; the inventory is invalid. |
 | `3` | `run --assess` found at least one resource that is not as described. |
-| `64` | Usage error: `--limit` matched no host, or `exec` was given no command. |
+| `4` | The `needs:` contract skipped every host, or skipped any host under `--strict-contract`. A host failure (`1`) takes precedence. |
+| `64` | Usage error: `--limit` matched no host, `exec` was given no command, or `--apply` was refused by the change gate (no `--change`, or an id that does not match the pattern). |
 | `2` | Bad command line (argparse). |
 
 ### Host patterns
@@ -227,9 +234,20 @@ shiftmule run playbooks/nightly.yml --apply --yes --quiet   # timers, CI
 | `-y, --yes` | Auto-approve `pause` tasks. Required when there is no terminal. |
 | `-q, --quiet` | Suppress normal output (errors that stop the run before it starts are still shown); rely on the exit code. |
 | `--no-record` | Do not write a run record or ledger entry. |
+| `--change ID` | Stamp the run record and ledger entry with a change id (e.g. `CHG-10482`). Required for `--apply` when `policy.require_change` is on. Accepted on `--assess` too, so an assessment can sit in the same [evidence pack](yard.md#evidence-pack). |
+| `--strict-contract` | Exit `4` if the playbook's `needs:` contract skipped any host. |
 | `-i, --inventory PATH` | Inventory file. |
 
 Behavior:
+
+- **Change gate.** When `policy.require_change` is on (project config or
+  `--profile`), `--apply` without `--change ID` exits `64` before any host is
+  contacted and before anything is written. Dry runs and `--assess` are exempt.
+  Off by default. See [Yard](yard.md#change-stamp).
+- **Contract.** A playbook that declares `needs:` gets a matrix of hosts
+  against commands. A host missing one is skipped and named; the others run.
+  A dry run reads census postcards only and opens no socket for this. A
+  playbook without `needs:` is not checked at all. See [Yard](yard.md#contract).
 
 - **Dry run** opens no socket. `shell`, `sync` and `fetch` print the exact
   `ssh`/`rsync` argv; a [resource](resources.md) prints the state it would
@@ -245,7 +263,8 @@ Behavior:
 - A playbook containing `pause` runs one host at a time unless `--yes` is given,
   even with `--forks`.
 - The summary gives one line per host — `ok`, `changed`, `failed`,
-  `unreachable`, or `planned` for a dry run — with task counts: `changed`,
+  `unreachable`, `skipped` (refused by the contract, with the missing
+  commands), or `planned` for a dry run — with task counts: `changed`,
   `ran` (a `shell`/`local` that ran; whether it changed anything is unknown),
   `ok`, `skipped`, `ignored`, `failed`.
 - An applied run writes `.shiftmule/runs/<UTC-timestamp>-run/run.json` (mode
@@ -273,9 +292,57 @@ shiftmule exec 'db*' -- df -h /var        # dry run: shows the ssh command
 | `--apply`, `--execute` | Actually run it. |
 | `--become` | Run under `sudo -n`. |
 | `--forks N` | Hosts at once. Default `5`. |
+| `--change ID` | Change id. Required for `--apply` when `policy.require_change` is on. |
 | `-i, --inventory PATH` | Inventory file. |
 
-Output and exit codes are those of `run`. `exec` writes no run record.
+Output and exit codes are those of `run`. `exec` writes no run record, with one
+exception: an `--apply` stamped with `--change` is recorded and chained into the
+ledger so the change can be shown later. The record says an ad-hoc command ran
+and on which hosts. It does not keep the command text, which may carry a secret.
+
+## `shiftmule yard`
+
+Know which hosts can take a playbook before the change window opens. Both
+subcommands only read. Full guide: [yard.md](yard.md).
+
+```bash
+shiftmule yard census --forks 8                 # ask every host what it is
+shiftmule yard contract playbooks/baseline.yml  # who can take this playbook
+```
+
+### `yard census`
+
+Runs one POSIX `sh` script on each host over the usual SSH route and keeps the
+answers on the control node. Nothing is written on the host.
+
+| Option | Meaning |
+| --- | --- |
+| `PATTERN` | Hosts to ask. Default `all`. |
+| `--forks N` | Hosts asked at once. Default `8`. |
+| `--no-record` | Print only: keep no postcards and append no ledger entry. |
+| `-i, --inventory PATH` | Inventory file. |
+
+Writes `.shiftmule/census/census-<UTC>.jsonl` (one postcard per host) and a
+`.csv` beside it, both mode `0600`, and appends a `yard_census` ledger event
+holding the host count and the SHA-256 of the JSONL. Exit `1` if any host did
+not answer.
+
+### `yard contract`
+
+Prints, for one playbook, which hosts have every command its `needs:` lists.
+
+| Option | Meaning |
+| --- | --- |
+| `PLAYBOOK` | The playbook file. |
+| `--probe` | Ask every host now with `command -v`, even if a census postcard from this shift exists. |
+| `--max-age HOURS` | How old a postcard may be and still count as this shift. Default `12`. |
+| `--strict-contract` | Exit `4` if any host is refused. |
+| `--limit PATTERN`, `--var K=V`, `--forks N` | As for `run`. |
+| `-i, --inventory PATH` | Inventory file. |
+
+A host with a fresh postcard is answered from it and no SSH session is opened.
+Any other host gets one read-only `command -v` probe. Exit `1` if a host could
+not be asked.
 
 ## `shiftmule keys`
 
@@ -376,6 +443,10 @@ deploy and playbook run appends one hash-chained entry. Details:
 | `show` | Print recent entries. | `--limit N` (default `10`). |
 | `prove` | Emit and verify an inclusion proof for one entry. | `--run-id ID` or `--seq N`. |
 | `emit` | POST a signed receipt to a collector over HTTPS. | `--to URL`, `--dry-run` (print instead of send), `--hmac-key-ref REF`. |
+| `pack` | Write one HTML evidence pack for a change id: playbooks, task names, hosts applied, hosts skipped and why, Merkle root. No command output. See [Yard](yard.md#evidence-pack). | `--change ID` (required), `--out PATH` (default `.shiftmule/audit/packs/ID.html`). |
+
+The ledger is read from the same place run records are written: the project's
+`.shiftmule/` when there is one, otherwise `$XDG_STATE_HOME/shiftmule/`.
 
 ## `shiftmule ui`
 
