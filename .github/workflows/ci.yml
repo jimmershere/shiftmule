@@ -61,6 +61,12 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      # The workspace belongs to the runner's user and the container runs as
+      # root, so git refuses the checkout until told it is safe. The security
+      # check lists tracked files with git.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       - name: Launcher runs on a fresh python3.12 (the platform python3 is too old)
         run: |
           cat /etc/oracle-release
