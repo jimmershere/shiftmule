@@ -208,7 +208,9 @@ contract is checked and before anything is written: the ledger does not grow.
   still limited to letters, digits and `. _ : -`, at most 64 characters,
   because it becomes a file name and a line in a report.
 - **Fails closed.** A profile that does not exist, or a `policy:` block that
-  cannot be read, refuses the apply. It is never treated as "off".
+  cannot be read, refuses the apply. It is never treated as "off". A dry run
+  or an unstamped `--assess` has nothing to gate and does not read the policy
+  at all, so a broken policy file never stops you looking.
 
 The id is a field on the existing ledger event. There is no second ledger and
 no ticket-system integration: ShiftMule records the number you give it. It
@@ -252,6 +254,14 @@ read-only run, which is a simple way to show the state after the change:
 ```bash
 shiftmule run playbooks/baseline.yml --assess --change CHG-10482
 ```
+
+## Tiers
+
+The census also says which tier a host is in: `supported` (Linux with GNU tools
+and systemd, Oracle Linux included), `census-only` (Solaris 11.4 and AIX
+7.2 / 7.3: ShiftMule reads them and claims nothing more) or `untested`.
+`shiftmule yard platforms` prints the table. See
+[Supported systems](platforms.md).
 
 ## What Yard does not do
 

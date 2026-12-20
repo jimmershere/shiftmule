@@ -57,6 +57,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   evidence pack. `./lab.sh check` runs the whole walkthrough with assertions;
   CI runs it on every pull request and keeps the census and the pack.
 
+- **Solaris 11.4 and AIX 7.2 / 7.3: census only, plus a framework**
+  (`docs/unix-plan.md`). Not support. Nothing here has run on a real Solaris
+  or AIX machine.
+  - `shiftmule yard platforms` prints the tiers — `supported`, `census-only`,
+    `untested` — and where the census put each host. Postcards and the census
+    CSV carry a `tier`.
+  - `src/shiftmule/yard/platforms.py` and `ladders.py`: the checksum ladder
+    (`sha256sum`, `sha256`, `digest`, `cksum -h SHA256` on AIX 7.2 TL2+,
+    `openssl`), the copy ladder (`rsync`, else `tar` over ssh) and the
+    service-name rule, as selection and command builders tested against stub
+    tools. **None of it is wired into a task**, and a test fails if that
+    changes without the docs.
+  - `run --apply` warns when a playbook without `needs:` targets a host the
+    census put in `census-only`. It does not stop the run.
+
 ### Changed
 - Playbook ledger events gain `change`, `needs`, `applied`, `skipped` and
   `failed` when a run uses `--change` or `needs:`; events from runs that use
@@ -68,6 +83,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   any host under `--strict-contract`.
 
 ### Fixed
+- A dry run, or an `--assess` without `--change`, no longer reads the change
+  policy at all. A malformed `policy:` block or a mistyped `--profile` used to
+  stop those too; now it only stops what it is meant to stop, an apply.
+- The census CSV keeps a negative clock skew as a number. The guard against
+  spreadsheet formulas applies to what a host said, not to what the control
+  node computed.
 - `bin/shiftmule` (the source-tree launcher) no longer assumes `python3` is new
   enough. On RHEL-family systems, Oracle Linux included, `python3` is 3.6 or
   3.9 and the launcher died with a traceback. It now uses `python3` when that

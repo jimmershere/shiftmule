@@ -32,7 +32,7 @@ from .commands.schedule import run_schedule
 from .commands.start import run_start
 from .commands.status import run_status
 from .commands.ui import run_ui
-from .commands.yard import run_census, run_contract
+from .commands.yard import run_census, run_contract, run_platforms
 
 def print_command_reference() -> None:
     print(
@@ -50,6 +50,7 @@ Usage:
   shiftmule ca <init|trust|sign|status> [--execute]
   shiftmule yard census [PATTERN] [--forks N]
   shiftmule yard contract PLAYBOOK [--probe] [--strict-contract]
+  shiftmule yard platforms
 
   Deploy control plane:
   shiftmule init [--import PATH] [--force] [--project NAME] [--guided]
@@ -160,6 +161,7 @@ def build_parser() -> argparse.ArgumentParser:
                             help="How old a census postcard may be and still count as this shift (default 12).")
     y_contract.add_argument("--strict-contract", dest="strict_contract", action="store_true",
                             help="Exit 4 if any host is refused.")
+    yard_sub.add_parser("platforms", help="What is supported on each kind of host, what is only planned, and where the census put yours.")
 
     ca = sub.add_parser("ca", help="SSH certificate authority: short-lived certificates instead of scattered keys.")
     ca_sub = ca.add_subparsers(dest="ca_command", required=True)
@@ -484,6 +486,8 @@ def _main() -> int:
     if args.command == "yard":
         if args.yard_command == "census":
             return run_census(args.pattern, inventory=args.inventory, forks=args.forks, record=not args.no_record)
+        if args.yard_command == "platforms":
+            return run_platforms()
         return run_contract(args.playbook, inventory=args.inventory, cli_vars=args.var, limit=args.limit,
                             probe=args.probe, strict=args.strict_contract, forks=args.forks, max_age_hours=args.max_age)
     if args.command == "ca":

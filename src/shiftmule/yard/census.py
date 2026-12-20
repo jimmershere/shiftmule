@@ -24,6 +24,8 @@ from pathlib import Path
 
 from shiftmule.playbook.inventory import Host, Inventory, InventoryError
 
+from .platforms import platform_for
+
 CENSUS_DIR = Path(".shiftmule") / "census"
 TS_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 DEFAULT_MAX_AGE_HOURS = 12.0  # "this shift"
@@ -34,7 +36,7 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 # Columns of the CSV, in the order a person reads them. Every other fact stays
 # in the JSONL.
-CSV_COLUMNS = ("host", "address", "answered", "os_id", "os_version", "family", "kernel_rel", "arch", "init",
+CSV_COLUMNS = ("host", "address", "answered", "os_id", "os_version", "family", "tier", "kernel_rel", "arch", "init",
                "pkg", "checksum_tool", "service_tool", "has_rsync", "selinux", "zone", "lpar",
                "clock_skew_sec", "disk_avail_kb", "nproc", "taken_at", "error")
 
@@ -88,7 +90,7 @@ def _skew(facts: dict[str, str], sent: float, received: float) -> int | None:
     return round(host_clock + 0.5 - (sent + received) / 2)
 
 
-def take_postcard(inv: Inventory, host: Host, *, timeout: float = 60.0) -> dict:
+def take_postcard(inv: Inventory, host: Host, *, timeout: float = 60.0, script: str | None = None) -> dict:
     """One host, one SSH session, one postcard."""
     card: dict = {"host": host.name, "address": host.address, "ok": False}
     try:
@@ -98,7 +100,7 @@ def take_postcard(inv: Inventory, host: Host, *, timeout: float = 60.0) -> dict:
         return card
     sent = time.time()
     try:
-        proc = subprocess.run(argv, input=script_text(), capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run(argv, input=script or script_text(), capture_output=True, text=True, timeout=timeout)
         rc, out, err = proc.returncode, proc.stdout, proc.stderr
     except subprocess.TimeoutExpired:
         rc, out, err = 124, "", "timed out after %ss" % timeout
@@ -114,15 +116,16 @@ def take_postcard(inv: Inventory, host: Host, *, timeout: float = 60.0) -> dict:
         return card
     facts.pop("census_end", None)
     skew = _skew(facts, sent, received)
-    card.update(ok=True, facts=facts, family=family_of(facts), clock_skew_sec=skew,
+    card.update(ok=True, facts=facts, family=family_of(facts), tier=platform_for(facts).tier, clock_skew_sec=skew,
                 uek="uek" in facts.get("kernel_rel", "").lower())
     return card
 
 
 def take(inv: Inventory, hosts: list[Host], *, forks: int = 8, timeout: float = 60.0) -> list[dict]:
     """Postcards for ``hosts``, in inventory order."""
+    script = script_text()  # read once, not once per host
     with ThreadPoolExecutor(max_workers=max(1, min(forks, len(hosts) or 1))) as pool:
-        return list(pool.map(lambda h: take_postcard(inv, h, timeout=timeout), hosts))
+        return list(pool.map(lambda h: take_postcard(inv, h, timeout=timeout, script=script), hosts))
 
 
 # ---------------------------------------------------------------------------
@@ -138,9 +141,13 @@ def csv_row(card: dict) -> list[str]:
     facts = card.get("facts") or {}
     flat = {**facts, "host": card["host"], "address": card.get("address", ""),
             "answered": "yes" if card.get("ok") else "no", "family": card.get("family", ""),
+            "tier": card.get("tier", ""),
             "clock_skew_sec": card.get("clock_skew_sec"), "taken_at": card.get("taken_at", ""),
             "error": card.get("error", "")}
-    return [_csv_cell(flat.get(col)) for col in CSV_COLUMNS]
+    # Only what the host said needs neutralising. The skew is a number this
+    # node worked out, and "-3" must stay a number in a spreadsheet.
+    return [("" if flat.get(col) is None else str(flat[col])) if col == "clock_skew_sec" else _csv_cell(flat.get(col))
+            for col in CSV_COLUMNS]
 
 
 def store(cards: list[dict], root: str | Path, stamp: str) -> tuple[Path, Path]:

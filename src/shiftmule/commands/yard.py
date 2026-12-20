@@ -17,6 +17,7 @@ from shiftmule.playbook.inventory import InventoryError, load_inventory
 from shiftmule.playbook.template import TemplateError
 from shiftmule.yard import census as census_mod
 from shiftmule.yard import contract as contract_mod
+from shiftmule.yard import platforms as platforms_mod
 
 EX_USAGE = 64
 TS_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -60,7 +61,9 @@ def run_census(pattern: str = "all", *, inventory: str | None = None, forks: int
                   ("lpar=" + f["lpar"]) if f.get("lpar") else "",
                   "uek" if card.get("uek") else "",
                   ("clock skew %+ds" % card["clock_skew_sec"]) if card.get("clock_skew_sec") else "",
-                  "" if f.get("has_rsync") == "yes" else "no rsync"]
+                  "" if f.get("has_rsync") == "yes" else "no rsync",
+                  "census only" if card.get("tier") == platforms_mod.CENSUS_ONLY else "",
+                  platforms_mod.in_plan(f)[1]]
         sink.ok("%-*s  %-8s %-16s init=%-8s pkg=%-8s sum=%-10s %s" % (
             width, card["host"], f.get("os_id", "?"), f.get("os_version", "?"), f.get("init", "?"),
             f.get("pkg", "?"), f.get("checksum_tool", "?"), "  ".join(e for e in extras if e)))
@@ -128,6 +131,43 @@ def run_contract(path: str, *, inventory: str | None = None, cli_vars: list[str]
     if unknown:
         return 1
     return EX_CONTRACT if strict and refused else 0
+
+
+def run_platforms() -> int:
+    """Print what ShiftMule can do on each kind of host, and where the last
+    census put each host. Reads local files only."""
+    sink = Sink()
+    sink.head1("shiftmule yard platforms — what is supported, and what is only planned")
+    verbs = [v for v, _ in platforms_mod.LINUX_GNU.verbs]
+    sink.log("%s  %-22s %-12s %s%s" % (sink.c["dim"], "platform", "tier", " ".join("%-12s" % v for v in verbs), sink.c["rst"]))
+    for platform in platforms_mod.ALL:
+        sink.log("  %-22s %-12s %s" % (platform.label, platform.tier, " ".join("%-12s" % platform.verb(v) for v in verbs)))
+    for platform in platforms_mod.ALL:
+        sink.head2(platform.label)
+        sink.log("  shell: %s   identity: %s" % (platform.shell, platform.identity))
+        if platform.checksum:
+            sink.log("  sha256: %s   copy: %s" % (" → ".join(platform.checksum), " → ".join(platform.copy)))
+            sink.log("  service: %s   package: %s" % (platform.service, platform.package))
+        for note in platform.notes:
+            sink.info(note)
+    sink.head2("What the words mean")
+    sink.log("  yes        tested; a task may rely on it")
+    sink.log("  planned    in the Unix plan (docs/unix-plan.md); not implemented")
+    sink.log("  read-only  planned, and only to read state: no change until a real machine has been tested")
+    sink.log("  no         not planned")
+    postcards = census_mod.fresh_postcards(state_root(), max_age_hours=24 * 365)
+    if postcards:
+        sink.head2("Hosts in the latest census")
+        width = max(len(name) for name in postcards)
+        for name, card in postcards.items():
+            facts = card.get("facts") or {}
+            platform = platforms_mod.platform_for(facts)
+            outside = platforms_mod.in_plan(facts)[1]
+            sink.log("  %-*s  %-8s %-18s %-12s %s" % (width, name, facts.get("os_id", "?"), facts.get("os_version", "?")[:18],
+                                                     platform.tier, outside))
+    else:
+        sink.info("no census yet: run `shiftmule yard census` to see which tier each host is in")
+    return 0
 
 
 def print_matrix(sink: Sink, needs: list[str], verdicts: list, postcards: dict) -> None:

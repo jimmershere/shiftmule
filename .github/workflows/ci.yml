@@ -46,6 +46,7 @@ jobs:
   oracle-linux:
     name: Suite on Oracle Linux ${{ matrix.ol }} (control node)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     container: oraclelinux:${{ matrix.ol }}
     strategy:
       fail-fast: false
@@ -94,6 +95,8 @@ jobs:
   yard-lab:
     name: Yard lab on ${{ matrix.runtime }} (Oracle Linux 8 and 9, Rocky 9, Ubuntu 24.04, Debian 12, Alpine)
     runs-on: ubuntu-latest
+    # Normally four to five minutes. A host that never accepts SSH must not hold a runner for hours.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:

@@ -17,6 +17,7 @@ Orchestrate hosts (playbooks)
 Know the fleet first (yard)
   shiftmule yard census   [PATTERN] [--forks N] [--no-record] [-i INVENTORY]
   shiftmule yard contract PLAYBOOK [--probe] [--max-age HOURS] [--strict-contract] [--limit PATTERN] [--var K=V] [--forks N] [-i INVENTORY]
+  shiftmule yard platforms
 
 SSH access
   shiftmule keys <ensure|check|copy> [--path PATH] [--hosts CSV] [--hosts-file PATH] [--execute]
@@ -343,6 +344,14 @@ Prints, for one playbook, which hosts have every command its `needs:` lists.
 A host with a fresh postcard is answered from it and no SSH session is opened.
 Any other host gets one read-only `command -v` probe. Exit `1` if a host could
 not be asked.
+
+### `yard platforms`
+
+Prints what ShiftMule can do on each kind of host — `supported` (Linux with GNU
+tools and systemd), `census-only` (Solaris 11.4, AIX 7.2 / 7.3) or `untested` —
+and which tier the latest census put each of your hosts in. It takes no options,
+reads local files only and contacts nothing. See
+[Supported systems](platforms.md) and [the Unix plan](unix-plan.md).
 
 ## `shiftmule keys`
 

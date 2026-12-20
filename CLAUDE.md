@@ -26,7 +26,11 @@ A control node runs `shiftmule`; target hosts only need `sshd`, `python3`, `rsyn
   `.shiftmule/census/`), `contract.py` (a playbook's `needs:`, checked with
   `command -v`), `pack.py` (`audit pack`: one HTML evidence pack per change id).
   `src/shiftmule/change.py` is the change gate (`policy.require_change`,
-  `--change`); it fails closed. Commands: `yard census|contract`, `audit pack`.
+  `--change`); it fails closed. Commands: `yard census|contract|platforms`, `audit pack`.
+  `platforms.py` (tiers) and `ladders.py` (checksum/copy selection) are the Unix-plan
+  framework: Solaris and AIX are **census-only stubs**, never run on a real machine.
+  Do not wire `ladders` into a task or claim a verb for them without one
+  (`docs/unix-plan.md`); `tests/test_python_yard_platforms.py` enforces both.
 - `src/shiftmule/legacy.py` — the ONLY module that knows the former name
   (Local-81): `local81` command alias, `.local81/` adoption, old env vars and
   schema ids. Never write the old spelling anywhere else.
