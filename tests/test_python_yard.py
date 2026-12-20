@@ -212,9 +212,13 @@ def test_what_a_host_prints_is_treated_as_untrusted() -> None:
     facts = census.parse_facts(hostile)
     assert facts == {"os_id": "ol", "os_version": "9.4[31m", "long": "x" * census.MAX_VALUE}
     # A cell a spreadsheet would run as a formula is neutralised.
-    row = census.csv_row({"host": "h", "ok": True, "facts": {"os_id": "=cmd|' /C calc'!A0", "os_version": "@SUM(1)"}})
+    row = census.csv_row({"host": "h", "ok": True, "clock_skew_sec": -3,
+                          "facts": {"os_id": "=cmd|' /C calc'!A0", "os_version": "@SUM(1)", "zone": "-global"}})
     assert row[census.CSV_COLUMNS.index("os_id")].startswith("'=")
     assert row[census.CSV_COLUMNS.index("os_version")].startswith("'@")
+    assert row[census.CSV_COLUMNS.index("zone")] == "'-global"
+    # The skew is this node's own number, so a negative one stays a number.
+    assert row[census.CSV_COLUMNS.index("clock_skew_sec")] == "-3"
 
 
 def test_the_shipped_script_stays_posix() -> None:
@@ -388,6 +392,13 @@ def test_gate_reads_project_config_and_fails_closed(yard: Path) -> None:
         Path(".shiftmule/profiles/lab.yaml").write_text(broken, encoding="utf-8")
         with pytest.raises(PolicyError):
             load_change_policy("lab")
+    # A broken policy stops an apply. It does not stop a look: a dry run and an
+    # unstamped assessment have nothing to gate and do not read the policy.
+    assert pb_cmd.run_playbook("baseline.yml", apply_mode=True, profile="lab", change=CHANGE) == pb_cmd.EX_USAGE
+    assert pb_cmd.run_playbook("baseline.yml", profile="lab") == 0
+    assert pb_cmd.run_playbook("baseline.yml", profile="missing") == 0
+    assert pb_cmd.run_playbook("baseline.yml", assess=True, profile="lab", limit="web01") == 0
+    assert pb_cmd.run_playbook("baseline.yml", assess=True, profile="lab", limit="web01", change=CHANGE) == pb_cmd.EX_USAGE
 
 
 def test_change_ids_are_safe_to_file_and_print() -> None:
@@ -487,3 +498,9 @@ def test_evidence_pack_escapes_names_and_distrusts_an_edited_run_record(yard: Pa
     run_json.unlink()
     page = pack_mod.render(pack_mod.gather(CHANGE, root=".", generated_at="2026-12-20T00:00:00Z"))
     assert "no longer on disk" in page and "applied to 1 host(s): web01" in page
+    # An assessment whose record is gone read the host; it did not apply to it.
+    assert pb_cmd.run_playbook("hostile.yml", assess=True, change="CHG-20000", record=True) == 0
+    entry = ledger.load_entries(".")[-1]["event"]
+    (Path(".shiftmule/runs") / entry["run_id"] / "run.json").unlink()
+    page = pack_mod.render(pack_mod.gather("CHG-20000", root=".", generated_at="2026-12-20T00:00:00Z"))
+    assert "read 1 host(s): web01" in page and "applied to" not in page

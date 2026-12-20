@@ -83,6 +83,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   any host under `--strict-contract`.
 
 ### Fixed
+- A dry run, or an `--assess` without `--change`, no longer reads the change
+  policy at all. A malformed `policy:` block or a mistyped `--profile` used to
+  stop those too; now it only stops what it is meant to stop, an apply.
+- The census CSV keeps a negative clock skew as a number. The guard against
+  spreadsheet formulas applies to what a host said, not to what the control
+  node computed.
 - `bin/shiftmule` (the source-tree launcher) no longer assumes `python3` is new
   enough. On RHEL-family systems, Oracle Linux included, `python3` is 3.6 or
   3.9 and the launcher died with a traceback. It now uses `python3` when that

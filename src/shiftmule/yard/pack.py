@@ -166,8 +166,9 @@ def _entry_html(entry: PackEntry) -> str:
         parts.append('<p class="warn">%s</p>' % esc(entry.run_note))
         applied = ev.get("applied") or []
         skipped = ev.get("skipped") or []
-        parts.append("<p>From the ledger entry itself: applied to %d host(s)%s; skipped %d.</p>" % (
-            len(applied), (": " + esc(", ".join(map(str, applied)))) if applied else "", len(skipped)))
+        verb = "applied to" if mode == "apply" else "read"
+        parts.append("<p>From the ledger entry itself: %s %d host(s)%s; skipped %d.</p>" % (
+            verb, len(applied), (": " + esc(", ".join(map(str, applied)))) if applied else "", len(skipped)))
         if skipped:
             parts.append("<ul>%s</ul>" % "".join("<li><span class=\"mono\">%s</span> — %s</li>" % (
                 esc(str(s.get("host"))), esc(str(s.get("why")))) for s in skipped if isinstance(s, dict)))

@@ -114,7 +114,13 @@ def yard_fields(manifest: dict) -> dict:
 
 def change_gate(profile: str | None, change: str | None, *, mutating: bool, sink: Sink) -> bool:
     """True when the command may go on. Runs before any host is touched and
-    before anything is written; an unreadable policy refuses rather than passes."""
+    before anything is written; an unreadable policy refuses rather than passes.
+
+    A command that neither mutates nor names a change has nothing to gate, so
+    the policy is not even read: a dry run behaves exactly as it always has,
+    whatever state the project's policy file is in."""
+    if not mutating and change is None:
+        return True
     try:
         policy = load_change_policy(profile)
     except PolicyError as exc:
