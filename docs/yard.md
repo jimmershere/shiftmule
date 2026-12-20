@@ -253,6 +253,14 @@ read-only run, which is a simple way to show the state after the change:
 shiftmule run playbooks/baseline.yml --assess --change CHG-10482
 ```
 
+## Tiers
+
+The census also says which tier a host is in: `supported` (Linux with GNU tools
+and systemd, Oracle Linux included), `census-only` (Solaris 11.4 and AIX
+7.2 / 7.3: ShiftMule reads them and claims nothing more) or `untested`.
+`shiftmule yard platforms` prints the table. See
+[Supported systems](platforms.md).
+
 ## What Yard does not do
 
 - It installs nothing and writes nothing on a host. Census and contract read.

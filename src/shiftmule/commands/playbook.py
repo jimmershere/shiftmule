@@ -244,6 +244,8 @@ def run_playbook(path: str, *, inventory: str | None = None, cli_vars: list[str]
     started = datetime.now(timezone.utc).strftime(TS_FORMAT)
     if doc.get("needs"):
         runner.refused = _contract(doc, hosts, inv, sink, connect=apply_mode or assess, forks=forks)
+    elif apply_mode:
+        _census_only_warning(hosts, sink)
     rc = runner.run(hosts, forks=forks)
     runner.summary()
     skipped = [r for r in runner.results if r.status == "skipped"]
@@ -258,6 +260,23 @@ def run_playbook(path: str, *, inventory: str | None = None, cli_vars: list[str]
         if written:
             sink.log("  %srun record: %s (chained into the audit ledger)%s" % (sink.c["dim"], written, sink.c["rst"]))
     return rc
+
+
+def _census_only_warning(hosts: list[Host], sink: Sink) -> None:
+    """Say so when an apply targets a host the last census put in the
+    census-only tier (Solaris, AIX). A warning, not a gate: a playbook without
+    needs: behaves as it always has. Reads local postcards; opens no socket."""
+    from shiftmule.yard import census as census_mod
+    from shiftmule.yard.platforms import CENSUS_ONLY
+
+    postcards = census_mod.fresh_postcards(_state_root())
+    for host in hosts:
+        card = postcards.get(host.name)
+        if card and card.get("address") == host.address and card.get("tier") == CENSUS_ONLY:
+            facts = card.get("facts") or {}
+            sink.warn("%s is %s %s: ShiftMule only reads such a host in this release (census). Tasks are untested there; "
+                      "add needs: to the playbook to have it refused instead."
+                      % (host.name, facts.get("os_id", "?"), facts.get("os_version", "?")))
 
 
 def _contract(doc: dict, hosts: list[Host], inv: Inventory, sink: Sink, *, connect: bool, forks: int) -> dict[str, str]:

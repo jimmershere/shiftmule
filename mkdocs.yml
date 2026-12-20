@@ -65,6 +65,7 @@ nav:
       - Setup guide: setup-guide.md
       - When to use ShiftMule: when-to-use-shiftmule.md
       - Supported systems: platforms.md
+      - "Solaris and AIX: the plan": unix-plan.md
       - Troubleshooting: troubleshooting.md
   - Orchestrate hosts:
       - Playbooks: playbooks.md

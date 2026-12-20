@@ -60,6 +60,18 @@ Things to know on a RHEL-family host:
   and uses the bundled PyYAML), and so does the pip-free zipapp. Hosts being
   managed need no Python for playbooks.
 
+## Solaris and AIX: census only
+
+This is not Linux support with a different name, so it is not in the table
+above. ShiftMule can **read** a Solaris 11.4 or AIX 7.2 / 7.3 host with
+`shiftmule yard census`, and that is all it claims. It has never been run
+against a real one. The framework for more exists as stubs; the state of it
+and the order of work are in [Solaris and AIX: the plan](unix-plan.md).
+
+```bash
+shiftmule yard platforms     # what is supported, what is only planned, where the census put your hosts
+```
+
 ## Not a fit today
 
 - **Alpine and other non-GNU, non-systemd Linux.** The census works (the script
