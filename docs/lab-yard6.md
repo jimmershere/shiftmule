@@ -31,6 +31,12 @@ It does not prove anything about:
 ## Start it
 
 You need `podman` or `docker`, and `ssh`, `ssh-keygen`, `ssh-keyscan`, `rsync`.
+CI runs the lab on both.
+
+Five of the hosts run systemd as PID 1. podman has a mode for that and needs
+nothing extra, rootless included. docker has none, so under docker the lab
+starts those five `--privileged` with the host's cgroups. If that is more than
+you want to grant on your machine, use podman.
 
 ```bash
 cd lab/yard6

@@ -11,7 +11,9 @@
 #   ./lab.sh down      remove the containers (add --images to remove the images too)
 #
 # Runtime: podman or docker, whichever is found. Override with LAB_RUNTIME, e.g.
-# LAB_RUNTIME="sudo podman". Nothing outside this directory is written: the SSH
+# LAB_RUNTIME="sudo podman". Five hosts run systemd as PID 1: podman has a mode
+# for that; under docker the lab runs them --privileged with the host's cgroups
+# (LAB_RUN_ARGS replaces either). Nothing outside this directory is written: the SSH
 # key, pinned host keys and inventory live in ./.work, and the lab's ssh wrapper
 # keeps your own ~/.ssh/known_hosts untouched.
 set -euo pipefail
@@ -38,6 +40,16 @@ runtime() {
   echo "yard6: need podman or docker (or set LAB_RUNTIME)" >&2; exit 127
 }
 rt() { $(runtime) "$@"; }
+
+# What it takes to run systemd as PID 1. podman has a mode for it. docker has
+# none, so it needs the host's cgroups and privileges to manage them.
+systemd_run_args() {
+  if [ -n "${LAB_RUN_ARGS:-}" ]; then printf '%s' "$LAB_RUN_ARGS"; return; fi
+  case "$(runtime)" in
+    *podman*) printf '%s' "--systemd=always" ;;
+    *) printf '%s' "--privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock -e container=docker" ;;
+  esac
+}
 
 lab_env() {
   cat <<ENV
@@ -111,7 +123,8 @@ cmd_up() {
     if [ "$family" = alpine ]; then
       rt run -d --name "$prefix-$name" --hostname "$name" -p "127.0.0.1:$port:22" "$prefix-$name" >/dev/null
     else
-      rt run -d --name "$prefix-$name" --hostname "$name" -p "127.0.0.1:$port:22" ${LAB_RUN_ARGS:---systemd=always} "$prefix-$name" >/dev/null
+      # shellcheck disable=SC2046  # the args are several words on purpose
+      rt run -d --name "$prefix-$name" --hostname "$name" -p "127.0.0.1:$port:22" $(systemd_run_args) "$prefix-$name" >/dev/null
     fi
   done
   for row in "${HOSTS[@]}"; do

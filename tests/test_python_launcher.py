@@ -68,4 +68,18 @@ def test_launcher_says_what_to_install_when_nothing_is_new_enough(tmp_path: Path
 def test_launcher_refuses_an_unusable_override(tmp_path: Path) -> None:
     _wrapper(tmp_path / "python3", 'exec %s "$@"\n' % sys.executable)
     result = _run(tmp_path, SHIFTMULE_PYTHON=str(tmp_path / "nope"))
-    assert result.returncode == 127 and "SHIFTMULE_PYTHON" in result.stderr
+    assert result.returncode == 127 and "was not found" in result.stderr
+    _too_old(tmp_path / "old")
+    result = _run(tmp_path, SHIFTMULE_PYTHON=str(tmp_path / "old"))
+    assert result.returncode == 127 and "is not Python 3.12 or newer" in result.stderr
+
+
+def test_an_explicit_override_wins_even_when_another_interpreter_has_pyyaml(tmp_path: Path) -> None:
+    """The override has no PyYAML; `python3` on PATH does. The override must
+    still be the one that runs, with the vendored PyYAML."""
+    marker = tmp_path / "used-the-override"
+    _wrapper(tmp_path / "chosen", 'case "$1" in -m) : > %s ;; esac\nexec %s -S "$@"\n' % (marker, sys.executable))
+    _wrapper(tmp_path / "python3", 'exec %s "$@"\n' % sys.executable)
+    result = _run(tmp_path, SHIFTMULE_PYTHON=str(tmp_path / "chosen"))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("shiftmule ") and marker.exists()
