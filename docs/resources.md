@@ -190,5 +190,6 @@ it), mount options, and reloading sshd. Read it before you apply it.
 - No templates, loops or handlers. A service that must reload after a `line`
   change needs its own `shell` task.
 - `service` needs systemd. `package` needs apt, dnf or yum.
-- The dnf and yum paths, and SELinux relabelling after `line` and `mount`, are
-  covered by unit tests only; they have not yet been run on a RHEL-family host.
+- The `dnf` path runs in CI against Oracle Linux 8 and 9 and Rocky Linux 9
+  ([Supported systems](platforms.md)). The `yum`-only path and SELinux
+  relabelling after `line` and `mount` are covered by unit tests only.

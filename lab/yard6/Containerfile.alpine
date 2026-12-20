@@ -1,0 +1,11 @@
+# Alpine: busybox, OpenRC, no systemd, no rsync, no bash. It is in the lab to be
+# refused: the contract should name it before a playbook finds out the hard way.
+ARG BASE=docker.io/library/alpine:3.20
+FROM ${BASE}
+RUN apk add --no-cache openssh-server sudo openrc \
+ && ssh-keygen -A \
+ && adduser -D -s /bin/sh ops && echo 'ops:*' | chpasswd -e \
+ && printf 'ops ALL=(ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/90-ops && chmod 0440 /etc/sudoers.d/90-ops
+COPY authorized_keys /home/ops/.ssh/authorized_keys
+RUN chown -R ops:ops /home/ops/.ssh && chmod 700 /home/ops/.ssh && chmod 600 /home/ops/.ssh/authorized_keys
+CMD ["/usr/sbin/sshd", "-D", "-e"]

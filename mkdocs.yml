@@ -64,11 +64,13 @@ nav:
       - "Tutorial: a fleet of 25 servers": tutorial-fleet-of-25.md
       - Setup guide: setup-guide.md
       - When to use ShiftMule: when-to-use-shiftmule.md
+      - Supported systems: platforms.md
       - Troubleshooting: troubleshooting.md
   - Orchestrate hosts:
       - Playbooks: playbooks.md
       - Resources: resources.md
       - "Yard: census and contract": yard.md
+      - "Lab: six containers": lab-yard6.md
       - SSH access: ssh-access.md
       - Scheduling and triggers: scheduling.md
   - Deploy files:

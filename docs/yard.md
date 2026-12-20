@@ -30,9 +30,9 @@ shiftmule run playbooks/baseline.yml --apply --change CHG-10482
 shiftmule audit pack --change CHG-10482
 ```
 
-The output on this page was captured from a six-host lab: Oracle Linux 8 and
-9, Rocky Linux 9, Ubuntu 24.04, Debian 12 and Alpine 3.20, each a container
-running its own `sshd`.
+The output on this page was captured from the [yard6 lab](lab-yard6.md):
+Oracle Linux 8 and 9, Rocky Linux 9, Ubuntu 24.04, Debian 12 and Alpine 3.20,
+each a container running its own `sshd`. You can run it yourself.
 
 ## Census
 

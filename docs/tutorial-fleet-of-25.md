@@ -35,7 +35,7 @@ You will:
 | ShiftMule on one control machine | [Quickstart](quickstart.md), step 1. Nothing is installed on the servers. |
 | SSH key login to every server as one user | [SSH access](ssh-access.md). Behind a bastion, add `jump:`. |
 | `sudo` without a password for that user | The baseline writes under `/etc`. [Setup guide](setup-guide.md#passwordless-sudo). |
-| Debian, Ubuntu or a RHEL-family system on the servers | They need `sshd`, `rsync` and a shell. |
+| Debian, Ubuntu or a RHEL-family system (including Oracle Linux) on the servers | They need `sshd`, `rsync` and a shell. `rsync` is not in a RHEL-family minimal install: `dnf install rsync`. See [Supported systems](platforms.md). |
 
 No 25 servers to hand? Rehearse on **one** spare machine first. Step 1 shows how,
 and it is worth doing even if you do have the fleet.

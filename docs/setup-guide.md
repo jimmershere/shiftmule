@@ -12,7 +12,7 @@ host over SSH. Nothing is installed on the hosts.
 | Machine | Needs |
 | --- | --- |
 | Control node | Python 3.12+, `ssh`, `rsync`. Plan-based deploys also need `bash`, `find`, `sha256sum`. |
-| Each host | `sshd`, `rsync`, a POSIX shell. `sudo` without a password for tasks that use `become`. |
+| Each host | `sshd`, `rsync`, a POSIX shell. `sudo` without a password for tasks that use `become`. Debian family or RHEL family, including Oracle Linux 8 and 9: [Supported systems](platforms.md). A minimal RHEL-family install has no `rsync` until you `dnf install rsync`. |
 
 A jump server (bastion) makes a good control node: it already reaches everything.
 

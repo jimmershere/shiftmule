@@ -89,6 +89,8 @@ Most people start with playbooks. The plan-based path starts at
 
 Requires Python 3.12+, `ssh` and `rsync` on the control node (plan-based deploys
 also use `bash`, `find` and `sha256sum`). Targets need `sshd`, `rsync` and a shell.
+Tested on the Debian family and the RHEL family, including Oracle Linux 8 and 9:
+[docs/platforms.md](docs/platforms.md).
 
 ```bash
 git clone https://github.com/jimmershere/shiftmule.git && cd shiftmule

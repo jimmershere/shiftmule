@@ -1,0 +1,37 @@
+name: yard6-baseline
+description: A small baseline for the six-container lab. Real sshd, real rsync, real dnf and apt.
+needs: [rsync, sha256sum, systemctl]
+hosts: all
+tasks:
+  - name: state directory exists
+    file: {path: /var/lib/yard6, state: directory, owner: root, group: root, mode: "0750"}
+    become: true
+
+  # rsync -a carries the source's owner and mode, so do not also manage this
+  # directory with `file`: the two tasks would take turns changing it.
+  - name: role file is in place
+    sync: {src: ./files/, dest: /etc/yard6}
+    become: true
+
+  - name: sshd refuses root logins
+    line:
+      path: /etc/ssh/sshd_config
+      regexp: "^#?PermitRootLogin"
+      line: "PermitRootLogin no"
+      validate: "sshd -t -f %s"
+    become: true
+    controls: ["NIST_SP_800_53:AC-6"]
+
+  - name: fleetops group exists
+    group: {name: fleetops}
+    become: true
+
+  # The package and its unit have different names on the two families. ShiftMule
+  # does not hide that: each host says which it is, in the inventory.
+  - name: cron is installed
+    package: {name: "{{ host.cron_package }}"}
+
+  - name: cron is enabled and running
+    service: {name: "{{ host.cron_unit }}", enabled: true, state: started}
+    become: true
+    controls: ["NIST_SP_800_53:CM-6"]

@@ -1,0 +1,18 @@
+# RHEL family: Oracle Linux 8 and 9, Rocky Linux 9. systemd is PID 1, sshd is a unit.
+ARG BASE=docker.io/library/oraclelinux:9
+FROM ${BASE}
+RUN dnf -y install openssh-server rsync sudo systemd passwd findutils procps-ng \
+ && dnf clean all \
+ && systemctl enable sshd \
+ && systemctl mask getty.target console-getty.service systemd-udevd.service dev-hugepages.mount sys-fs-fuse-connections.mount \
+ && useradd -m -s /bin/bash ops \
+ && printf 'ops ALL=(ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/90-ops && chmod 0440 /etc/sudoers.d/90-ops \
+ && chmod 0600 /etc/shadow
+# ^ A container artifact, not a ShiftMule requirement. RHEL ships /etc/shadow as
+#   mode 000 and relies on full root capabilities to read it. A rootless
+#   container does not grant them, so PAM would refuse every login. A real host
+#   needs no such change.
+COPY authorized_keys /home/ops/.ssh/authorized_keys
+RUN chown -R ops:ops /home/ops/.ssh && chmod 700 /home/ops/.ssh && chmod 600 /home/ops/.ssh/authorized_keys
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]
