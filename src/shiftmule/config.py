@@ -170,6 +170,7 @@ _INI_ALLOWED_KEYS = {
     "compliance.inventory": {"include_sections", "extra_paths"},
     "compliance.hardening": {"include_advisory"},
     "notifications": {"notify_on_success"},
+    "policy": {"require_change", "change_pattern"},
     "notification.telegram": {"enabled", "bot_token", "chat_id", "api_base"},
     "notification.email": {"enabled", "to", "sendmail_bin", "subject_prefix"},
 }
@@ -243,6 +244,7 @@ _BOOLEAN_KEYS = {
     ("compliance", "include_slow"),
     ("compliance.hardening", "include_advisory"),
     ("notifications", "notify_on_success"),
+    ("policy", "require_change"),
     ("notification.telegram", "enabled"),
     ("notification.email", "enabled"),
 }
@@ -426,7 +428,7 @@ def _validate_yaml_config(path: Path) -> list[ConfigValidationFinding]:
     except OSError as exc:
         return [_validation_finding("FAIL", f"could not read {path}: {exc}")]
     data = _expect_mapping(legacy.adopt_mapping(data), "top-level config", findings)
-    allowed_top = {"shiftmule", "tools", "ssh", "defaults", "routing", "access", "notifications", "scopes", "databases", "compliance"}
+    allowed_top = {"shiftmule", "tools", "ssh", "defaults", "routing", "access", "notifications", "scopes", "databases", "compliance", "policy"}
     for key in sorted(set(data) - allowed_top):
         findings.append(_validation_finding("FAIL", f"unknown top-level key {key!r}"))
     core = _expect_mapping(data.get("shiftmule"), "shiftmule", findings)

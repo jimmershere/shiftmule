@@ -38,6 +38,23 @@ scopes:
     servers: [prod1, prod2]
 ```
 
+## Requiring a change id
+
+A profile (or the project config) may require a change id for `--apply`:
+
+```yaml
+policy:
+  require_change: true
+  change_pattern: "^CHG-[0-9]{4,}$"
+```
+
+```bash
+shiftmule --profile prod run playbooks/baseline.yml --apply                     # refused, exit 64
+shiftmule --profile prod run playbooks/baseline.yml --apply --change CHG-10482  # runs, stamped
+```
+
+It is off unless you turn it on. Details: [Yard](yard.md#change-stamp).
+
 ## Notes
 
 - Top-level maps merge with the base config.

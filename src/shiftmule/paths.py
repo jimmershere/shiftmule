@@ -1,7 +1,17 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
+
+
+def state_root() -> Path:
+    """Where run records, the audit ledger and census postcards live: with the
+    project when there is one (``./.shiftmule``), otherwise per-user state."""
+    if Path(".shiftmule").is_dir():
+        return Path(".")
+    base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    return Path(base) / "shiftmule"
 
 
 @dataclass(slots=True)

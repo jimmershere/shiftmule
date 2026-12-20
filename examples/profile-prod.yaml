@@ -11,6 +11,13 @@ scopes:
 
 notifications:
   notify_on_success: true
+
+# Production applies must name a change. `run --apply` and `exec --apply`
+# without --change are refused before any host is touched. Dry runs, --assess
+# and `yard census` are exempt: they do not mutate. See docs/yard.md.
+policy:
+  require_change: true
+  change_pattern: "^CHG-[0-9]{4,}$"
 compliance:
   enabled: true
   profile: cms-ars-5.1

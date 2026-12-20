@@ -139,6 +139,18 @@ Production authorization provider sections are scaffolded for future enterprise 
 | `input_format` | string | no | `json` | Future provider input format. |
 | `fail_closed` | bool | no | inherited | Future provider failure behavior. |
 
+### `[policy]` (optional)
+
+| Key | Type | Required | Default | Notes |
+|---|---|---:|---|---|
+| `require_change` | bool | no | `false` | When true, `run --apply` and `exec --apply` are refused without `--change ID`. Dry runs, `--assess` and `yard census` are exempt. |
+| `change_pattern` | regex | no | none | The whole change id must match, e.g. `^CHG-[0-9]{4,}$`. |
+
+The same two keys are accepted as a `policy:` mapping in `config.yaml` and in a
+profile overlay; the profile wins. A policy that cannot be read, or a profile
+that does not exist, refuses the apply instead of being treated as off. See
+[Yard](yard.md#change-stamp).
+
 ### `[scope "NAME"]` (0..N)
 
 Each scope section name is literal form `[scope "<scope-name>"]`.

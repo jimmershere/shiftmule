@@ -44,6 +44,7 @@ CI runs the same three targets on Python 3.12 and 3.13 for every pull request.
 | `src/shiftmule/cli.py` | the argparse entry point |
 | `src/shiftmule/commands/` | one module per command group |
 | `src/shiftmule/playbook/` | playbooks: `template.py` (expressions), `inventory.py` (hosts, groups, jump and certificate routing), `engine.py` (lint and runner), `resources.py` (resource types) |
+| `src/shiftmule/yard/` | Yard: `census.sh` + `census.py` (one POSIX script per host, postcards), `contract.py` (`needs:`), `pack.py` (evidence pack). The change gate is `src/shiftmule/change.py` |
 | `src/shiftmule/db/` | database readiness, diagnostics and backup helpers |
 | `src/shiftmule/compliance/` | read-only hardening scanners |
 | `src/shiftmule/legacy.py` | the only module that knows the former name, Local-81 |

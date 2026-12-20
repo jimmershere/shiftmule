@@ -69,6 +69,7 @@ Details: **[docs/ssh-access.md](docs/ssh-access.md)**.
 - **Inventory, jump servers, certificates** — hosts and groups named once; `jump:` for bastions; `shiftmule ca` for an SSH certificate authority.
 - **Desired-state deploy and repair** — `plan`, `deploy`, `rollback`; `deploy --check` detects drift and a converge run repairs only what moved, content-addressed by sha256.
 - **Tamper-evident audit ledger** — every applied run is hash-chained and Merkle-rooted. `audit verify` recomputes the chain, `audit prove` gives an inclusion proof, `audit emit` POSTs a signed receipt.
+- **Yard** — know which hosts can take a playbook before the change window opens. `yard census` asks each host what it is with one POSIX script and writes nothing on it; a playbook's `needs:` skips and names any host missing a command; `--change CHG-10482` stamps the run; `audit pack` writes one HTML evidence pack for the auditor. See [docs/yard.md](docs/yard.md).
 - **Secrets never at rest** — config holds *references* (`env://`, `bao://`, `sops://`, `delinea://`), never literals; run records never contain task output.
 - **Web UI and automation** — render a [Semaphore](https://semaphoreui.com) front end or n8n workflows. The CLI stays the engine.
 - **Compliance and databases** — read-only NIST/CMS-mapped checks with advisory hardening plans, and safe `db doctor`/`backup`/`audit` for PostgreSQL 17, Oracle 19c and SQLite.

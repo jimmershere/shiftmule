@@ -8,6 +8,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Yard** (`docs/yard.md`): four optional pieces that tell you which hosts can
+  take a playbook before anything is touched. A playbook with no `needs:` and a
+  project with no `policy:` behave exactly as before.
+  - **`shiftmule yard census`**: one POSIX `sh` script per host
+    (`src/shiftmule/yard/census.sh`), nothing written on the host. Postcards go
+    to `.shiftmule/census/census-<UTC>.jsonl` with a CSV beside it. Reports OS
+    id and version, kernel (an Oracle UEK string is kept), init, package tool,
+    checksum tool, service tool, SELinux mode, zone, LPAR, clock skew, free
+    disk and CPU count.
+  - **`needs:`** playbook key and **`shiftmule yard contract`**: a matrix of
+    hosts against commands, checked with `command -v`. `run --apply` skips a
+    host that lacks one, says which, and runs the others. A dry run prints the
+    matrix from census postcards and still opens no socket.
+    `--strict-contract` exits `4` if any host was skipped.
+  - **Change stamp**: `run --change ID` and `exec --change ID` put a change id
+    on the run record and ledger event. `policy.require_change` (off by
+    default; project config or profile) refuses `--apply` without one before
+    any host is contacted. `policy.change_pattern` constrains the id.
+  - **`shiftmule audit pack --change ID`**: one self-contained HTML evidence
+    pack built from the verified ledger: playbooks, task names, hosts applied,
+    hosts skipped and why, Merkle root, an inclusion proof per entry. No
+    command output.
 - **Tutorial: configure a fleet of 25 Linux servers** (`docs/tutorial-fleet-of-25.md`,
   files in `examples/tutorials/fleet-of-25/`): inventory generator with a
   rehearsal mode (25 entries on one machine, each in its own folder), a
@@ -25,6 +47,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scanner checks, as 22 assessable, enforceable tasks.
 
 ### Changed
+- Playbook ledger events gain `change`, `needs`, `applied`, `skipped` and
+  `failed` when a run uses `--change` or `needs:`; events from runs that use
+  neither are unchanged. No new schema file.
+- `shiftmule audit` subcommands read the ledger from the same place run records
+  are written, so they also find it outside a project
+  (`$XDG_STATE_HOME/shiftmule/`). Inside a project nothing changes.
+- New exit code `4` for playbook commands: the contract skipped every host, or
+  any host under `--strict-contract`.
+
+### Fixed
+- Two playbook runs recorded in the same second no longer share a run
+  directory. The later run used to overwrite the first run's `run.json`, which
+  left the earlier ledger entry pointing at a record with a different hash.
+
+### Changed (earlier in this cycle)
 - `package` now also works with `dnf` and `yum`, and accepts `state: absent`
   (previously refused). Lint notes every removal.
 - Run records and ledger events carry a `mode` (`apply`, `assess`).
