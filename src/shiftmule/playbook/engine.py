@@ -17,7 +17,9 @@ Contract:
 * **Dry run is the default.** Without ``--apply`` no socket is opened; every
   command is printed as the exact argv that would run.
 * **Agentless.** Targets need ``sshd``, ``rsync`` and a POSIX shell. Nothing is
-  installed to support ShiftMule itself.
+  installed to support ShiftMule itself. A Solaris 11.4 or illumos host whose
+  census shows no rsync is copied to with tar over ssh instead
+  (:mod:`shiftmule.playbook.tarcopy`).
 * ``become: true`` means ``sudo -n``. A password is never typed or stored.
 * ``needs:`` is optional. When a playbook lists the commands it relies on, a
   host that lacks one is skipped and named, and the others still run
@@ -46,10 +48,12 @@ from datetime import datetime, timezone
 
 import yaml
 
+from . import tarcopy
 from .inventory import Host, Inventory, InventoryError
 from .resources import RESOURCE_TYPES, lint_controls, lint_resource, parse_state, plan_resource
 from .template import _TMPL_RE, TemplateError, coerce_scalar, parse_expr, render, render_deep, stringify
 from shiftmule.yard.contract import lint_needs
+from shiftmule.yard.ladders import sync_method
 
 ACTION_TYPES = ("sync", "shell", "local", "fetch", "pause", "debug")
 TASK_TYPES = ACTION_TYPES + RESOURCE_TYPES
@@ -380,6 +384,9 @@ class Runner:
         self.change = change
         # host name -> why the contract refused it. Set by the caller before run().
         self.refused: dict[str, str] = {}
+        # host name -> census facts, from a fresh postcard. Set by the caller.
+        # A host that is not in here is driven exactly as it always was.
+        self.facts: dict[str, dict] = {}
 
     # -- context ------------------------------------------------------------
     def base_ctx(self) -> dict:
@@ -444,7 +451,10 @@ class Runner:
         return rc, out, errout
 
     def remote_argv(self, host: Host, command: str, become: bool) -> list[str]:
-        inner = "bash -c %s" % shlex.quote(command)
+        # bash, as always, unless the census says this host has none: then the
+        # system shell. ShiftMule's own scripts are POSIX and run under either.
+        shell = "sh" if self.facts.get(host.name, {}).get("has_bash") == "no" else "bash"
+        inner = "%s -c %s" % (shell, shlex.quote(command))
         if become:
             inner = "sudo -n " + inner
         return self.inventory.ssh_argv(host, inner)
@@ -568,6 +578,8 @@ class Runner:
         return rc, "ran"
 
     def task_sync(self, body, task, ctx, host, timeout, become, label, sink):
+        if sync_method(self.facts.get(host.name)) == "tar":
+            return self.sync_by_tar(body, host, timeout, become, sink)
         argv = ["rsync", "-a", "--human-readable", "--itemize-changes"]
         for pattern in body.get("exclude") or []:
             argv += ["--exclude", str(pattern)]
@@ -583,12 +595,46 @@ class Runner:
         rc, out, errout = capture(argv, timeout=timeout)
         if rc != 0:
             self._tail_err(sink, errout or out)
+            self._no_rsync_hint(sink, host, errout)
             return rc, "failed"
         moved = [ln for ln in out.splitlines() if ln.strip()]
         if moved:
             sink.ok("synced %s -> %s:%s (%d item(s) changed)" % (body["src"], host.name, body["dest"], len(moved)))
             return 0, "changed"
         sink.skip("%s -> %s:%s already in sync" % (body["src"], host.name, body["dest"]))
+        return 0, "ok"
+
+    @staticmethod
+    def _no_rsync_hint(sink: Sink, host: Host, errout: str) -> None:
+        """rsync on the control node says so when the far end has no rsync."""
+        text = errout.lower()
+        if "rsync: command not found" in text or "rsync: not found" in text or "rsync: no such file" in text:
+            sink.err("  %s has no rsync. Take a census (`shiftmule yard census %s`) and re-run: on Solaris 11.4 and "
+                     "illumos ShiftMule then copies with tar over ssh. Elsewhere, install rsync on the host." % (host.name, host.name))
+
+    def sync_by_tar(self, body, host, timeout, become, sink):
+        """``sync`` to a host whose census shows no rsync. See :mod:`tarcopy`."""
+        src, dest = body["src"], body["dest"]
+        if body.get("delete"):
+            sink.err("sync: delete: true needs rsync on %s; the tar copy never removes a file. "
+                     "Install rsync there, or drop delete." % host.name)
+            return 1, "failed"
+        via = shown(self.remote_argv(host, "tar xpof -", become))
+        if not self.apply:
+            sink.dry("tar copy %s -> %s:%s  (the census shows no rsync on this host)" % (src, host.name, dest))
+            sink.dry("  compares SHA-256 on both sides, then sends only what differs through: %s" % via)
+            return 0, "planned"
+        try:
+            listing = tarcopy.list_local(src, body.get("exclude"), timeout)
+            outcome = tarcopy.copy(listing, dest, lambda script: self.remote_argv(host, script, become), timeout)
+        except tarcopy.CopyError as exc:
+            sink.err("sync: %s" % exc)
+            return 1, "failed"
+        if outcome.sent:
+            sink.ok("copied %s -> %s:%s with tar (%d of %d item(s) sent, each checked with %s)"
+                    % (src, host.name, dest, outcome.sent, outcome.checked, outcome.tool))
+            return 0, "changed"
+        sink.skip("%s -> %s:%s already in sync (%d item(s) compared with %s)" % (src, host.name, dest, outcome.checked, outcome.tool))
         return 0, "ok"
 
     def task_fetch(self, body, task, ctx, host, timeout, become, label, sink):
@@ -607,6 +653,18 @@ class Runner:
                 fh.write(content + ("\n" if content and not content.endswith("\n") else ""))
             sink.ok("wrote %s (%d bytes from %s.%s)" % (dest, len(content), reg, stream))
             return 0, "changed"
+        if sync_method(self.facts.get(host.name)) == "tar":
+            # No rsync on the host: one regular file comes back through cat.
+            if not self.apply:
+                sink.dry("fetch %s:%s -> %s through: %s" % (host.name, src, dest, shown(self.remote_argv(host, "cat", False))))
+                return 0, "planned"
+            try:
+                written, size = tarcopy.fetch_file(lambda script: self.remote_argv(host, script, become), src, dest, timeout)
+            except tarcopy.CopyError as exc:
+                sink.err("fetch: %s" % exc)
+                return 1, "failed"
+            sink.ok("fetched %s:%s -> %s (%d bytes)" % (host.name, src, written, size))
+            return 0, "changed"
         argv = ["rsync", "-a", "-e", self.inventory.rsync_transport(host), "%s:%s" % (host.target, src), dest]
         if not self.apply:
             sink.dry(shown(argv))
@@ -617,6 +675,7 @@ class Runner:
             sink.ok("fetched %s:%s -> %s" % (host.name, src, dest))
             return 0, "changed"
         self._tail_err(sink, errout or out)
+        self._no_rsync_hint(sink, host, errout)
         return rc, "failed"
 
     def task_resource(self, body, task, ctx, host, timeout, become, label, sink):

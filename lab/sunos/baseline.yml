@@ -1,0 +1,33 @@
+name: sunos-baseline
+description: The first slice on Solaris 11.4 and illumos. Real ksh93, real SMF, real IPS, on real kernels.
+needs: [svcs, svcadm, pkg, tar]
+hosts: all
+tasks:
+  - name: state directory exists
+    file: {path: /var/lib/shiftmule-lab, state: directory, owner: root, group: sys, mode: "0750"}
+    become: true
+
+  # rsync where the host has it, tar over ssh where the census says it does not.
+  # Either way *.bak stays behind: the control node's rsync decides what goes.
+  - name: release files are in place
+    sync: {src: ./files/, dest: /etc/shiftmule-lab, exclude: ["*.bak"]}
+    become: true
+
+  - name: sshd allows four tries
+    line:
+      path: /etc/ssh/sshd_config
+      regexp: "^#?MaxAuthTries"
+      line: "MaxAuthTries 4"
+      validate: "{{ host.sshd_bin }} -t -f %s"
+    become: true
+    controls: ["NIST_SP_800_53:AC-7"]
+
+  # An IPS name, not an apt or rpm name. Each host says which one, in the inventory.
+  - name: lab tool is installed
+    package: {name: "{{ host.lab_package }}"}
+
+  # An FMRI, not a unit name. `enabled` and `state` agree, as SMF requires.
+  - name: cron is enabled and running
+    service: {name: "svc:/system/cron:default", enabled: true, state: started}
+    become: true
+    controls: ["NIST_SP_800_53:CM-6"]

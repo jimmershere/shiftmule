@@ -252,11 +252,17 @@ def run_playbook(path: str, *, inventory: str | None = None, cli_vars: list[str]
         runner.refused = _contract(doc, hosts, inv, sink, connect=apply_mode or assess, forks=forks)
     elif apply_mode:
         _census_only_warning(hosts, sink)
+    runner.facts = _facts(hosts)
+    by_platform = {name: why for name, why in _platform_check(doc, hosts, runner.facts, sink).items()
+                   if name not in runner.refused}
+    runner.refused.update(by_platform)
     rc = runner.run(hosts, forks=forks)
     runner.summary()
     skipped = [r for r in runner.results if r.status == "skipped"]
     if skipped:
-        sink.log("  %s%d host(s) skipped by the contract; the others ran.%s" % (sink.c["yel"], len(skipped), sink.c["rst"]))
+        by = "the contract" if not by_platform else ("the contract or the platform check" if doc.get("needs")
+                                                      else "the platform check")
+        sink.log("  %s%d host(s) skipped by %s; the others ran.%s" % (sink.c["yel"], len(skipped), by, sink.c["rst"]))
         # A failure still wins. Otherwise a run that skipped every host cannot be
         # called a success, and --strict-contract makes any skip an error.
         if rc in (0, EX_DRIFT) and (strict_contract or len(skipped) == len(runner.results)):
@@ -266,6 +272,46 @@ def run_playbook(path: str, *, inventory: str | None = None, cli_vars: list[str]
         if written:
             sink.log("  %srun record: %s (chained into the audit ledger)%s" % (sink.c["dim"], written, sink.c["rst"]))
     return rc
+
+
+def _facts(hosts: list[Host]) -> dict[str, dict]:
+    """Census facts for the hosts that have a fresh postcard taken at the
+    address the run will use. Reads local files; opens no socket."""
+    from shiftmule.yard import census as census_mod
+
+    postcards = census_mod.fresh_postcards(_state_root())
+    out: dict[str, dict] = {}
+    for host in hosts:
+        card = postcards.get(host.name)
+        if card and card.get("address") == host.address and card.get("facts"):
+            out[host.name] = card["facts"]
+    return out
+
+
+def _platform_check(doc: dict, hosts: list[Host], facts: dict[str, dict], sink: Sink) -> dict[str, str]:
+    """Name the hosts whose kind (from the census) cannot take a task in this
+    playbook. Returns {host: why}; such a host is skipped, like a contract
+    refusal, before anything runs on it."""
+    from shiftmule.yard.platforms import in_plan
+    from shiftmule.yard.preflight import playbook_problems
+
+    refused: dict[str, str] = {}
+    shown_head = False
+    for host in hosts:
+        problems = playbook_problems(doc, facts.get(host.name))
+        untested = in_plan(facts.get(host.name))[1] if host.name in facts else ""
+        if not problems and not untested:
+            continue
+        if not shown_head:
+            sink.head2("Platform — what each host's census says about this playbook")
+            shown_head = True
+        for problem in problems:
+            sink.err("%s: %s" % (host.name, problem))
+        if problems:
+            refused[host.name] = problems[0] + (" (and %d more)" % (len(problems) - 1) if len(problems) > 1 else "")
+        elif untested:
+            sink.warn("%s: %s. The run goes ahead; nobody has watched ShiftMule work there." % (host.name, untested))
+    return refused
 
 
 def _census_only_warning(hosts: list[Host], sink: Sink) -> None:

@@ -25,7 +25,9 @@ It does not prove anything about:
 - **Kernels.** Containers share the kernel of the machine running them. This
   is not the Unbreakable Enterprise Kernel, and no claim about UEK is made.
 - **SELinux.** It is not running inside these containers.
-- **Solaris or AIX.** A Linux container cannot run either.
+- **Solaris, illumos or AIX.** A Linux container cannot run any of them.
+  Solaris 11.4 and OmniOS have their own lab on real kernels:
+  [Lab: Solaris 11.4 and illumos](lab-sunos.md).
 - **Scale.** Six hosts on loopback say nothing about six hundred over a WAN.
 
 ## Start it

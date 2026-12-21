@@ -66,15 +66,15 @@ What a postcard holds:
 
 | Fact | From |
 | --- | --- |
-| `os_id`, `os_version`, `os_like` | `/etc/os-release`; else `/etc/oracle-release`; else `oslevel -s`; else `uname` |
-| `kernel`, `kernel_rel`, `arch` | `uname`. An Oracle UEK kernel string (`…el9uek…`) is kept as seen. |
+| `os_id`, `os_version`, `os_like`, `os_build` | `/etc/os-release` (`os_build` is its `BUILD_ID`: on Solaris the update level, `11.4.90.0.0.212.0`); else `/etc/oracle-release`; else `oslevel -s`; else `uname` |
+| `kernel`, `kernel_rel`, `arch` | `uname`. An Oracle UEK kernel string (`…el9uek…`) is kept as seen. On SunOS `arch` is `isainfo -n` (`amd64`), because `uname -m` there is the hardware class (`i86pc`). |
 | `init`, `service_tool` | first of `systemctl`, `rc-service`, `svcs`, `lssrc` that exists |
 | `pkg` | first of `dnf`, `yum`, `apt-get`, `apk`, `installp`, `pkg` that exists |
-| `checksum_tool` | first of `sha256sum`, `sha256`, `digest`, `cksum`, `openssl` that exists |
+| `checksum_tool` | first of `sha256sum`, `sha256`, `digest`, `cksum`, `openssl` that exists. On a SunOS kernel `digest` is asked first: it is in the core system there. |
 | `has_<command>` | `command -v`, for the commands above plus `rsync`, `tar`, `bash`, `sudo`, `python3` |
 | `selinux` | `SELINUX=` in `/etc/selinux/config`, if that file exists |
-| `zone`, `lpar` | `zonename` on Solaris; `uname -L` on AIX |
-| `disk_avail_kb`, `nproc` | `df -Pk /`; `/proc/cpuinfo` or `getconf` |
+| `zone`, `lpar` | `zonename` on Solaris and illumos; `uname -L` on AIX |
+| `disk_avail_kb`, `nproc` | `df -Pk /`; `/proc/cpuinfo`, `getconf`, or `psrinfo` on Solaris |
 | `clock_skew_sec` | worked out by the control node from the host's clock. Approximate: whole seconds. |
 
 Unknown stays `unknown`. The census does not guess.
@@ -258,8 +258,9 @@ shiftmule run playbooks/baseline.yml --assess --change CHG-10482
 ## Tiers
 
 The census also says which tier a host is in: `supported` (Linux with GNU tools
-and systemd, Oracle Linux included), `census-only` (Solaris 11.4 and AIX
-7.2 / 7.3: ShiftMule reads them and claims nothing more) or `untested`.
+and systemd, Oracle Linux included), `limited` (Solaris 11.4 and illumos: a
+first slice, with the rest refused by name), `census-only` (AIX 7.2 / 7.3:
+ShiftMule reads it and claims nothing more) or `untested`.
 `shiftmule yard platforms` prints the table. See
 [Supported systems](platforms.md).
 

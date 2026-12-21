@@ -47,6 +47,7 @@ _FAMILY = {
     "rhel": "rhel", "ol": "rhel", "rocky": "rhel", "almalinux": "rhel", "centos": "rhel", "fedora": "rhel", "amzn": "rhel",
     "sles": "suse", "opensuse-leap": "suse", "opensuse-tumbleweed": "suse",
     "alpine": "alpine", "solaris": "solaris", "aix": "aix",
+    "omnios": "illumos", "openindiana": "illumos", "smartos": "illumos",
 }
 
 

@@ -60,16 +60,45 @@ Things to know on a RHEL-family host:
   and uses the bundled PyYAML), and so does the pip-free zipapp. Hosts being
   managed need no Python for playbooks.
 
-## Solaris and AIX: census only
+## Solaris 11.4 and illumos: limited
 
 This is not Linux support with a different name, so it is not in the table
-above. ShiftMule can **read** a Solaris 11.4 or AIX 7.2 / 7.3 host with
-`shiftmule yard census`, and that is all it claims. It has never been run
-against a real one. The framework for more exists as stubs; the state of it
-and the order of work are in [Solaris and AIX: the plan](unix-plan.md).
+above. A first slice runs on these two, and each part of it is run against a
+real machine on every change:
+
+| System | Tested release | How |
+| --- | --- | --- |
+| Oracle Solaris | 11.4.90 (CBE), x86_64: a global zone and a non-global zone | [sunos lab](lab-sunos.md): a virtual machine, real `sshd`, SMF, IPS. The global zone also runs in CI |
+| illumos | OmniOS r151060, x86_64 | [sunos lab](lab-sunos.md), and in CI |
+
+| Works | Refused, by name, before the run |
+| --- | --- |
+| `yard census`, `shell`, `sync`, `fetch`, `file`, `line`, `service` (SMF), `package` (IPS), `--assess`, drift and repair | `sysctl`, `mount`, `user`, `group`; a `service` named like a systemd unit; `sync` with `delete: true` on a host without `rsync` |
+
+Things to know:
+
+- **Take a census first** (`shiftmule yard census`). It is how ShiftMule knows
+  a host is SunOS before a run starts.
+- **A service is an FMRI**, such as `svc:/system/cron:default`. On SMF
+  enabling a service also starts it, so `enabled` and `state` must agree.
+- **A package is an IPS name.** `pkg` is never allowed to create a boot
+  environment, and no licence is accepted for you.
+- **No `rsync` is fine.** The copy then goes by `tar` over ssh, compared by
+  SHA-256, and never deletes.
+- **Not run:** SPARC, bare metal, Solaris 11.3 and older, illumos
+  distributions other than OmniOS, kernel zones, `pfexec`.
+
+The rules in full, and what the real machines taught:
+[Solaris, illumos and AIX](unix-plan.md).
+
+## AIX: census only
+
+ShiftMule can **read** an AIX 7.2 / 7.3 host with `shiftmule yard census`, and
+that is all it claims. It has never been run against a real one. The framework
+for more exists as stubs: [the plan](unix-plan.md#aix-72-and-73).
 
 ```bash
-shiftmule yard platforms     # what is supported, what is only planned, where the census put your hosts
+shiftmule yard platforms     # what is supported, limited or only planned, and where the census put your hosts
 ```
 
 ## Not a fit today

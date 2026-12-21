@@ -17,16 +17,25 @@ echo "census_version=1"
 echo "hostname=$(uname -n 2>/dev/null)"
 echo "kernel=$(uname -s 2>/dev/null)"
 echo "kernel_rel=$(uname -r 2>/dev/null)"
-echo "arch=$(uname -m 2>/dev/null)"
+# SunOS answers `uname -m` with the hardware class (i86pc). The instruction set
+# an operator means by "x86_64" is what isainfo prints there (amd64, sparcv9).
+if [ -z "$root" ] && [ "$(uname -s 2>/dev/null)" = SunOS ] && command -v isainfo >/dev/null 2>&1; then
+  echo "arch=$(isainfo -n 2>/dev/null)"
+else
+  echo "arch=$(uname -m 2>/dev/null)"
+fi
 
 # --- identity ---------------------------------------------------------------
 os_id=unknown
 os_version=unknown
 os_like=
+os_build=
 if [ -r "$root/etc/os-release" ]; then
   os_id=$(sed -n 's/^ID=//p' "$root/etc/os-release" | head -n 1 | tr -d '"')
   os_version=$(sed -n 's/^VERSION_ID=//p' "$root/etc/os-release" | head -n 1 | tr -d '"')
   os_like=$(sed -n 's/^ID_LIKE=//p' "$root/etc/os-release" | head -n 1 | tr -d '"')
+  # Solaris keeps its update level here (11.4.90.0.0.212.0). Absent elsewhere.
+  os_build=$(sed -n 's/^BUILD_ID=//p' "$root/etc/os-release" | head -n 1 | tr -d '"')
 elif [ -r "$root/etc/oracle-release" ]; then
   os_id=ol
   os_version=$(sed -n 's/.*release //p' "$root/etc/oracle-release" | awk 'NR==1 {print $1}')
@@ -37,8 +46,14 @@ else
   sys=$(uname -s 2>/dev/null)
   case $sys in
     SunOS)
+      # No os-release: Solaris 11.3 and older. `uname -v` there is the release
+      # (11.3); on other SunOS kernels it is a build string, so fall back.
       os_id=solaris
-      os_version=$(uname -r 2>/dev/null)
+      os_version=$(uname -v 2>/dev/null)
+      case $os_version in
+        [0-9]*) ;;
+        *) os_version=$(uname -r 2>/dev/null) ;;
+      esac
       ;;
     AIX)
       os_id=aix
@@ -53,6 +68,7 @@ fi
 echo "os_id=${os_id:-unknown}"
 echo "os_version=${os_version:-unknown}"
 echo "os_like=$os_like"
+echo "os_build=$os_build"
 
 # --- tools: present or not, by command -v, nothing more ---------------------
 has() {
@@ -71,7 +87,11 @@ for tool in rsync tar bash sudo python3 \
 done
 
 # --- ladders: the first tool that exists, in a fixed order ------------------
-if command -v sha256sum >/dev/null 2>&1; then
+# On SunOS `digest` is in the core system and sha256sum arrives with an optional
+# GNU package, so digest is asked first there. Everywhere else the order stands.
+if [ -z "$root" ] && [ "$(uname -s 2>/dev/null)" = SunOS ] && command -v digest >/dev/null 2>&1; then
+  echo "checksum_tool=digest"
+elif command -v sha256sum >/dev/null 2>&1; then
   echo "checksum_tool=sha256sum"
 elif command -v sha256 >/dev/null 2>&1; then
   echo "checksum_tool=sha256"
@@ -139,6 +159,10 @@ elif [ -z "$root" ] && n=$(getconf NPROCESSORS_ONLN 2>/dev/null) && [ -n "$n" ];
   echo "nproc=$n"
 elif [ -z "$root" ] && n=$(getconf _NPROCESSORS_ONLN 2>/dev/null) && [ -n "$n" ]; then
   echo "nproc=$n"
+elif [ -z "$root" ] && command -v psrinfo >/dev/null 2>&1; then
+  # Solaris 11.4 has no NPROCESSORS_ONLN in getconf. psrinfo: one line per CPU.
+  n=$(psrinfo 2>/dev/null | grep -c on-line)
+  echo "nproc=${n:-unknown}"
 else
   echo "nproc=unknown"
 fi

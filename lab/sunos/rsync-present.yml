@@ -1,0 +1,6 @@
+name: sunos-rsync-present
+description: Put rsync back.
+hosts: all
+tasks:
+  - name: rsync is installed
+    package: {name: network/rsync}

@@ -1,0 +1,68 @@
+"""Pre-flight: what a host's census says it cannot take from this playbook.
+
+Lint reads a playbook without knowing any host. The contract (``needs:``)
+knows which commands a host has. This is the third reader: it knows what
+*kind* of host each one is, from its census postcard, and names the tasks that
+have no form there — before a run opens a socket to it.
+
+It only speaks when it is sure. A host with no postcard, a templated name it
+cannot read yet, a Linux host: nothing is said and nothing changes. What it
+refuses is refused again by the task itself on the host, so a stale or missing
+postcard costs a clear failure, never a wrong change.
+"""
+
+from __future__ import annotations
+
+from .ladders import service_name_problem, sync_method
+from .platforms import LIMITED, REFUSED, platform_for
+
+# Resource task types that exist on Linux only, and the verb column each belongs to.
+_LINUX_ONLY = ("sysctl", "mount", "user", "group")
+
+
+def _templated(value) -> bool:
+    return isinstance(value, str) and "{{" in value
+
+
+def playbook_problems(doc: dict, facts: dict[str, str] | None) -> list[str]:
+    """Reasons this host cannot take this playbook, in task order. Empty: none known."""
+    if not facts:
+        return []
+    platform = platform_for(facts)
+    limited = platform.tier == LIMITED
+    problems: list[str] = []
+    for i, task in enumerate(doc.get("tasks") or []):
+        if not isinstance(task, dict):
+            continue
+        label = task.get("name") or "task %d" % (i + 1)
+        if limited:
+            for kind in _LINUX_ONLY:
+                if kind in task:
+                    problems.append("%s: %s is Linux only and has no form on %s" % (label, kind, platform.label))
+        service = task.get("service")
+        # The name rule is applied where it has been watched working: systemd
+        # and SMF. AIX (SRC) keeps its rule in ladders, unwired, until an LPAR.
+        if (isinstance(service, dict) and service.get("name") and not _templated(service["name"])
+                and facts.get("service_tool") in ("systemctl", "svcs")):
+            why = service_name_problem(facts, str(service["name"]))
+            if why:
+                problems.append("%s: %s" % (label, why))
+            elif facts.get("service_tool") == "svcs" and (
+                    (service.get("enabled") is True and service.get("state") == "stopped")
+                    or (service.get("enabled") is False and service.get("state") == "started")):
+                problems.append("%s: on SMF enabling a service starts it, so enabled and state must agree" % label)
+        package = task.get("package")
+        if isinstance(package, dict) and facts.get("pkg") not in ("pkg", "none", None, ""):
+            names = package.get("name")
+            for name in ([names] if isinstance(names, str) else names if isinstance(names, list) else []):
+                if isinstance(name, str) and "/" in name and not _templated(name):
+                    problems.append("%s: %r is an IPS package name; this host installs with %s" % (label, name, facts["pkg"]))
+        sync = task.get("sync")
+        if isinstance(sync, dict) and sync.get("delete") is True and sync_method(facts) == "tar":
+            problems.append("%s: delete: true needs rsync on the host; the tar copy never removes a file" % label)
+    return problems
+
+
+def verbs_refused(facts: dict[str, str] | None) -> list[str]:
+    """The verb columns this host's platform refuses, for the platform table."""
+    return [verb for verb, status in platform_for(facts).verbs if status == REFUSED]

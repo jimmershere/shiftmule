@@ -1,7 +1,8 @@
 """The Unix-plan framework: platform tiers and the checksum / copy ladders.
 
-Everything here runs against stub tools on this machine. None of it is a test
-on Solaris or AIX, and the module under test says the same.
+Everything here runs against stub tools on this machine. Solaris 11.4 and
+illumos are proved on real kernels by ``lab/sunos`` and covered beside it in
+``test_python_sunos.py``. AIX is still a stub, and these tests keep it one.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ AIX = {"kernel": "AIX", "os_id": "aix", "os_version": "7300-02-02-2420", "init":
 
 def test_tiers_say_what_is_supported_and_what_is_only_read() -> None:
     assert platforms.platform_for(LINUX) is platforms.LINUX_GNU and platforms.LINUX_GNU.tier == platforms.SUPPORTED
-    assert platforms.platform_for(SOLARIS) is platforms.SOLARIS and platforms.SOLARIS.tier == platforms.CENSUS_ONLY
+    assert platforms.platform_for(SOLARIS) is platforms.SOLARIS and platforms.SOLARIS.tier == platforms.LIMITED
     assert platforms.platform_for(AIX) is platforms.AIX and platforms.AIX.tier == platforms.CENSUS_ONLY
     # Linux without systemd and anything unrecognised: not claimed.
     assert platforms.platform_for(ALPINE) is platforms.OTHER and platforms.OTHER.tier == platforms.UNTESTED
@@ -43,7 +44,7 @@ def test_tiers_say_what_is_supported_and_what_is_only_read() -> None:
 
 
 def test_no_stub_platform_claims_a_verb_it_cannot_do() -> None:
-    for stub in (platforms.SOLARIS, platforms.AIX):
+    for stub in (platforms.AIX,):
         assert stub.verb("census") == platforms.YES
         claimed = [verb for verb, status in stub.verbs if status == platforms.YES and verb != "census"]
         assert claimed == [], "%s claims %s without a real machine behind it" % (stub.label, claimed)
@@ -57,11 +58,11 @@ def test_the_plan_covers_solaris_11_and_aix_72_73_only() -> None:
     assert platforms.aix_level("7300-02-02-2420") == (7, 3, 2)
     assert platforms.aix_level("garbage") is None
     assert platforms.in_plan(SOLARIS) == (True, "")
-    assert platforms.in_plan(dict(SOLARIS, os_version="5.11")) == (True, "")
+    assert platforms.in_plan(dict(SOLARIS, os_version="5.11")) == (False, "Solaris 5.11 is not tested (11.4 only)")
     assert platforms.in_plan(AIX) == (True, "")
     assert platforms.in_plan(dict(AIX, os_version="7200-05-03-2148")) == (True, "")
     assert platforms.in_plan(LINUX) == (True, "")
-    assert "outside the plan" in platforms.in_plan(dict(SOLARIS, os_version="5.10"))[1]
+    assert "not tested" in platforms.in_plan(dict(SOLARIS, os_version="5.10"))[1]
     assert "outside the plan" in platforms.in_plan(dict(AIX, os_version="7100-05-09-2148"))[1]
     assert "outside the plan" in platforms.in_plan(dict(AIX, os_version="unknown"))[1]
 
@@ -145,14 +146,21 @@ def test_a_unit_name_is_not_an_fmri_or_a_subsystem() -> None:
     assert ladders.service_name_problem(AIX, "sshd") is None
 
 
-def test_ladders_are_not_wired_into_any_task() -> None:
-    """The plan: select and build now, wire in only after a real machine. If
-    this fails, the docs and the release note must change with it."""
+def test_ladders_are_wired_in_for_sunos_and_nowhere_else() -> None:
+    """The plan: select and build first, wire in only after a real machine.
+    Solaris 11.4 and illumos have had theirs (lab/sunos). AIX has not: if this
+    fails, an AIX path reached a task and the docs must change with it."""
     src = Path(__file__).resolve().parents[1] / "src" / "shiftmule"
-    imports = re.compile(r"^\s*(from\s+\S*ladders\s+import|import\s+\S*ladders|from\s+\S+\s+import\s+.*\bladders\b)", re.M)
-    users = [str(p.relative_to(src)) for p in src.rglob("*.py")
-             if p.name != "ladders.py" and imports.search(p.read_text(encoding="utf-8"))]
-    assert users == [], "ladders is imported by %s" % users
+    imports = re.compile(r"^\s*(from\s+\S*ladders\s+import\s+(?P<names>[^\n]+)|import\s+\S*ladders)", re.M)
+    users = {}
+    for path in src.rglob("*.py"):
+        match = imports.search(path.read_text(encoding="utf-8"))
+        if path.name != "ladders.py" and match:
+            users[str(path.relative_to(src))] = sorted(n.strip() for n in (match.group("names") or "*").split(","))
+    assert users == {"playbook/engine.py": ["sync_method"], "playbook/tarcopy.py": ["SUM_FUNCTION"],
+                     "yard/preflight.py": ["service_name_problem", "sync_method"]}
+    # What they import cannot take an AIX host down the tar road, or use AIX's cksum.
+    assert ladders.sync_method(AIX) == "rsync" and "cksum" not in ladders.SUM_FUNCTION
 
 
 @pytest.fixture()
@@ -175,15 +183,15 @@ def project(tmp_path: Path, monkeypatch) -> Path:
 def test_census_records_the_tier(project: Path) -> None:
     rows = (project / ".shiftmule/census/census-20990101T000000Z.csv").read_text().splitlines()
     tier = rows[0].split(",").index("tier")
-    assert [r.split(",")[tier] for r in rows[1:]] == ["supported", "census-only", "census-only", "census-only"]
+    assert [r.split(",")[tier] for r in rows[1:]] == ["supported", "limited", "census-only", "census-only"]
 
 
 def test_yard_platforms_prints_the_table_and_where_each_host_sits(project: Path, capsys) -> None:
     assert yard_cmd.run_platforms() == 0
     out = capsys.readouterr().out
-    assert "Stub: never run against a real Solaris machine." in out and "Stub: never run against a real AIX LPAR." in out
+    assert "Run on Oracle Solaris 11.4.90 (CBE), x86_64" in out and "Stub: never run against a real AIX LPAR." in out
     lines = {line.split()[0]: line for line in out.splitlines() if line.strip().startswith(("app01", "sol01", "aix01", "aix71"))}
-    assert "supported" in lines["app01"] and "census-only" in lines["sol01"] and "census-only" in lines["aix01"]
+    assert "supported" in lines["app01"] and "limited" in lines["sol01"] and "census-only" in lines["aix01"]
     assert "outside the plan (7.2 and 7.3 only)" in lines["aix71"]
 
 
@@ -198,10 +206,10 @@ def test_apply_warns_about_a_census_only_host_but_changes_nothing_else(project: 
         """), encoding="utf-8")
     (stubs / "ssh").chmod(0o755)
     monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ['PATH']}")
-    (project / "plain.yml").write_text("name: plain\nhosts: app01,sol01\ntasks:\n  - name: say\n    shell: echo hi\n", encoding="utf-8")
+    (project / "plain.yml").write_text("name: plain\nhosts: app01,aix01,sol01\ntasks:\n  - name: say\n    shell: echo hi\n", encoding="utf-8")
     assert pb_cmd.run_playbook("plain.yml") == 0
     assert "only reads such a host" not in capsys.readouterr().out, "a dry run stays quiet"
     assert pb_cmd.run_playbook("plain.yml", apply_mode=True) == 0, "a warning is not a gate"
     out = capsys.readouterr().out
-    assert "sol01 is solaris 11.4: ShiftMule only reads such a host in this release" in out
-    assert "app01 is" not in out
+    assert "aix01 is aix 7300-02-02-2420: ShiftMule only reads such a host in this release" in out
+    assert "app01 is" not in out and "sol01 is" not in out, "Solaris 11.4 is no longer census-only"

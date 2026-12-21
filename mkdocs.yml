@@ -65,13 +65,14 @@ nav:
       - Setup guide: setup-guide.md
       - When to use ShiftMule: when-to-use-shiftmule.md
       - Supported systems: platforms.md
-      - "Solaris and AIX: the plan": unix-plan.md
+      - "Solaris, illumos and AIX": unix-plan.md
       - Troubleshooting: troubleshooting.md
   - Orchestrate hosts:
       - Playbooks: playbooks.md
       - Resources: resources.md
       - "Yard: census and contract": yard.md
       - "Lab: six containers": lab-yard6.md
+      - "Lab: Solaris 11.4 and illumos": lab-sunos.md
       - SSH access: ssh-access.md
       - Scheduling and triggers: scheduling.md
   - Deploy files:

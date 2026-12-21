@@ -17,6 +17,14 @@ Targets still need only ``sshd`` and a shell with the usual base utilities;
 nothing is installed. Values reach the scripts as shell-quoted assignments, so a
 path or a config line is never interpreted by the shell.
 
+One script serves every platform and asks the host what it is (``uname -s``),
+the same way ``package`` has always asked which package manager is there. On
+Linux each script takes the path it always took. On Solaris and illumos
+(``SunOS``) ``file`` and ``line`` use POSIX tools only, ``service`` speaks SMF
+and ``package`` speaks IPS; ``sysctl``, ``mount``, ``user`` and ``group`` say
+they are Linux only and stop before changing anything. The scripts are POSIX
+``sh``: they run under bash, dash and ksh93 alike.
+
 Drift reasons are written to the terminal only. They never contain file
 content, because a config line may be a secret.
 """
@@ -32,11 +40,12 @@ RESOURCE_TYPES = ("file", "line", "sysctl", "service", "package", "user", "group
 CONTROL_RE = re.compile(r"^[A-Z][A-Z0-9_]*:[A-Za-z0-9][A-Za-z0-9().\-]*$")
 MODE_RE = re.compile(r"^[0-7]{3,4}$")
 SYSCTL_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.\-/]*$")
-UNIT_RE = re.compile(r"^[A-Za-z0-9@_.:\-]+$")
+UNIT_RE = re.compile(r"^[A-Za-z0-9@_.:,/\-]+$")   # a systemd unit, or an SMF FMRI (network/ssh:default)
 ACCOUNT_RE = re.compile(r"^[a-z_][a-z0-9_\-]*\$?$")
-PACKAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+._:\-]*$")
+PACKAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+._:/\-]*$")   # apt/rpm name, or an IPS name (network/rsync)
 MOUNT_OPT_RE = re.compile(r"^[a-z0-9_]+(=[A-Za-z0-9_.:\-]+)?$")
 SSH_UNITS = {"ssh", "sshd", "ssh.service", "sshd.service", "ssh.socket", "sshd.socket"}
+SSH_FMRI_RE = re.compile(r"(^|/)network/ssh(:|$)")   # svc:/network/ssh:default and its short forms
 DEFAULT_SYSCTL_FILE = "/etc/sysctl.d/90-shiftmule.conf"
 
 
@@ -55,6 +64,27 @@ class Plan:
 def _assign(**values) -> str:
     """``NAME='value'`` lines, shell-quoted. None becomes the empty string."""
     return "".join("%s=%s\n" % (k, shlex.quote("" if v is None else str(v))) for k, v in values.items())
+
+
+# Every script starts by asking the host what it is. On SunOS the tools a
+# resource needs live in /usr/sbin, which a login over ssh does not always have
+# on PATH, and the awk that reads ENVIRON is the XPG4 one.
+_OS = r"""
+SM_OS=$(uname -s 2>/dev/null)
+SM_AWK=awk
+case "$SM_OS" in
+  SunOS)
+    PATH=/usr/sbin:/usr/bin:/sbin:$PATH; export PATH
+    [ ! -x /usr/xpg4/bin/awk ] || SM_AWK=/usr/xpg4/bin/awk ;;
+esac
+"""
+
+
+def _linux_only(kind: str) -> str:
+    """A guard for a resource with no Solaris, illumos or AIX form. Exit 4 is
+    a probe that could not read: the task fails before anything is changed."""
+    return _OS + ('case "$SM_OS" in SunOS|AIX) echo "%s is Linux only: it has no form on $SM_OS in this release '
+                  '(see docs/unix-plan.md)" >&2; exit 4 ;; esac\n' % kind)
 
 
 def _keys(problems: list[str], where: str, body, allowed: tuple, required: tuple = ()) -> bool:
@@ -106,21 +136,57 @@ def lint_controls(problems: list[str], where: str, value) -> None:
 # ---------------------------------------------------------------------------
 # file
 # ---------------------------------------------------------------------------
-_FILE_PROBE = r"""
+# What a file is, who owns it and its mode. GNU stat on Linux, as always. Off
+# Linux there is no `stat -c` to rely on (on Solaris it comes with an optional
+# package), so the same four answers are read from `ls -ld`, which POSIX fixes:
+# ten mode characters, links, owner, group. The mode is turned back into octal.
+_STAT = r"""
+if [ "$SM_OS" = Linux ]; then
+  sm_type() { stat -c %F -- "$1"; }
+  sm_owner() { stat -c %U -- "$1"; }
+  sm_group() { stat -c %G -- "$1"; }
+  sm_mode() { stat -c %a -- "$1"; }
+else
+  sm_type() {
+    if [ -L "$1" ]; then echo "symbolic link"
+    elif [ -d "$1" ]; then echo directory
+    elif [ -f "$1" ]; then echo "regular file"
+    elif [ -e "$1" ]; then echo "special file"
+    else return 1; fi
+  }
+  sm_ls() { LC_ALL=C ls -ld -- "$1"; }
+  sm_owner() { sm_ls "$1" | "$SM_AWK" '{print $3; exit}'; }
+  sm_group() { sm_ls "$1" | "$SM_AWK" '{print $4; exit}'; }
+  sm_mode() {
+    sm_ls "$1" | "$SM_AWK" '{
+      s = substr($1, 2, 9); m = 0; x = 0
+      for (i = 1; i <= 9; i++) {
+        c = substr(s, i, 1); bit = 2 ^ (9 - i); special = (i == 3) ? 4 : (i == 6) ? 2 : 1
+        if (c == "r" || c == "w" || c == "x") m += bit
+        else if (c == "s" || c == "t") { m += bit; x += special }
+        else if (c == "S" || c == "T" || c == "l" || c == "L") x += special
+      }
+      printf "%o\n", x * 512 + m; exit
+    }'
+  }
+fi
+"""
+
+_FILE_PROBE = _OS + _STAT + r"""
 if [ ! -e "$P" ] && [ ! -L "$P" ]; then
   if [ "$S" = absent ]; then echo SM_STATE=ok; else echo "SM_STATE=drift: $P does not exist"; fi
   exit 0
 fi
 if [ "$S" = absent ]; then echo "SM_STATE=drift: $P exists"; exit 0; fi
-T=$(stat -c %F -- "$P") || exit 4
+T=$(sm_type "$P") || exit 4
 d=""
 case "$S" in
   file) case "$T" in regular*) ;; *) d="$d is a $T, not a file;" ;; esac ;;
   directory) [ "$T" = directory ] || d="$d is a $T, not a directory;" ;;
 esac
-if [ -n "$O" ]; then U=$(stat -c %U -- "$P"); [ "$U" = "$O" ] || d="$d owner is $U, want $O;"; fi
-if [ -n "$G" ]; then U=$(stat -c %G -- "$P"); [ "$U" = "$G" ] || d="$d group is $U, want $G;"; fi
-if [ -n "$M" ]; then U=$(stat -c %a -- "$P"); [ "$U" = "$M" ] || d="$d mode is $U, want $M;"; fi
+if [ -n "$O" ]; then U=$(sm_owner "$P"); [ "$U" = "$O" ] || d="$d owner is $U, want $O;"; fi
+if [ -n "$G" ]; then U=$(sm_group "$P"); [ "$U" = "$G" ] || d="$d group is $U, want $G;"; fi
+if [ -n "$M" ]; then U=$(sm_mode "$P"); [ "$U" = "$M" ] || d="$d mode is $U, want $M;"; fi
 if [ -z "$d" ]; then echo SM_STATE=ok; else echo "SM_STATE=drift:$d"; fi
 """
 
@@ -168,9 +234,9 @@ def _plan_file(body, host) -> Plan:
 # ---------------------------------------------------------------------------
 # line
 # ---------------------------------------------------------------------------
-_LINE_COUNT = r"""
+_LINE_COUNT = _OS + r"""
 count() {
-  L="$L" R="$R" awk 'BEGIN{l=ENVIRON["L"];r=ENVIRON["R"]} $0==l{h++;next} r!=""&&$0~r{o++} END{printf "%d %d\n",h,o}' "$P"
+  L="$L" R="$R" "$SM_AWK" 'BEGIN{l=ENVIRON["L"];r=ENVIRON["R"]} $0==l{h++;next} r!=""&&$0~r{o++} END{printf "%d %d\n",h,o}' "$P"
 }
 """
 
@@ -192,23 +258,34 @@ else
 fi
 """
 
-_LINE_ENFORCE = r"""
+# The candidate file is written beside the real one and moved over it, so a
+# reader never sees half a file. Linux copies mode and owner with GNU
+# --reference. Elsewhere `cp -p` onto the temporary file does the same job with
+# POSIX tools, and a symbolic link is refused rather than replaced by a file.
+_LINE_ENFORCE = _OS + r"""
 set -e
 if [ ! -f "$P" ]; then
   [ "$S" = absent ] && exit 0
   [ "$C" = 1 ] || { echo "$P does not exist; set create: true to create it" >&2; exit 1; }
   : > "$P"
 fi
-P=$(readlink -f -- "$P")
+if [ "$SM_OS" = Linux ]; then
+  P=$(readlink -f -- "$P")
+elif [ -L "$P" ]; then
+  echo "$P is a symbolic link; name the file it points to" >&2; exit 1
+fi
 T=$(mktemp "$P.shiftmule.XXXXXX")
 trap 'rm -f "$T"' EXIT
+[ "$SM_OS" = Linux ] || cp -p "$P" "$T"
 if [ "$S" = absent ]; then
-  L="$L" R="$R" awk 'BEGIN{l=ENVIRON["L"];r=ENVIRON["R"]} $0==l||(r!=""&&$0~r){next} {print}' "$P" > "$T"
+  L="$L" R="$R" "$SM_AWK" 'BEGIN{l=ENVIRON["L"];r=ENVIRON["R"]} $0==l||(r!=""&&$0~r){next} {print}' "$P" > "$T"
 else
-  L="$L" R="$R" awk 'BEGIN{l=ENVIRON["L"];r=ENVIRON["R"]} $0==l||(r!=""&&$0~r){if(!done){print l;done=1};next} {print} END{if(!done)print l}' "$P" > "$T"
+  L="$L" R="$R" "$SM_AWK" 'BEGIN{l=ENVIRON["L"];r=ENVIRON["R"]} $0==l||(r!=""&&$0~r){if(!done){print l;done=1};next} {print} END{if(!done)print l}' "$P" > "$T"
 fi
-chmod --reference="$P" "$T"
-chown --reference="$P" "$T" 2>/dev/null || true
+if [ "$SM_OS" = Linux ]; then
+  chmod --reference="$P" "$T"
+  chown --reference="$P" "$T" 2>/dev/null || true
+fi
 __VALIDATE__
 mv -f -- "$T" "$P"
 trap - EXIT
@@ -258,7 +335,7 @@ def _plan_line(body, host) -> Plan:
 # ---------------------------------------------------------------------------
 # sysctl
 # ---------------------------------------------------------------------------
-_SYSCTL_PROBE = r"""
+_SYSCTL_PROBE = _linux_only("sysctl") + r"""
 command -v sysctl >/dev/null 2>&1 || { echo "sysctl is not installed on this host" >&2; exit 4; }
 norm() { tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//'; }
 cur=$(sysctl -n -- "$N" 2>/dev/null | norm) || true
@@ -309,7 +386,42 @@ def _plan_sysctl(body, host) -> Plan:
 # ---------------------------------------------------------------------------
 # service
 # ---------------------------------------------------------------------------
-_SERVICE_PROBE = r"""
+# SMF is not systemd with different spelling, and the script does not pretend
+# it is. A name must be an FMRI that matches exactly one instance. `svcadm
+# enable` both enables at boot and starts, so `enabled` alone means exactly
+# that; `state` alone is a temporary change (-t) that lasts until the next
+# boot; and the two together must agree. A service in maintenance is reported
+# and left alone: clearing it is an operator's decision.
+_SERVICE_SMF = r"""
+sm_smf() {
+  case "$N" in -*) echo "'$N' is not an SMF service name" >&2; exit 4 ;; esac
+  case "$N" in *:*) ;; *) echo "'$N' is not an SMF service: on this host a name must be an FMRI with a colon, such as network/ssh:default" >&2; exit 4 ;; esac
+  case "$E:$S" in true:stopped|false:started)
+    echo "$N: on SMF enabling a service starts it and disabling stops it, so enabled: $E with state: $S cannot both hold; give one, or make them agree" >&2; exit 4 ;;
+  esac
+  st=$(svcs -H -o state "$N" 2>/dev/null) || { echo "no SMF service instance matches '$N' on this host (list them with: svcs -a)" >&2; exit 4; }
+  [ "$(printf '%s\n' "$st" | wc -l)" -eq 1 ] || { echo "'$N' matches more than one SMF instance; name one (svcs '$N')" >&2; exit 4; }
+  # -c reads the current value. Without it illumos answers from the running
+  # snapshot, which still says "true" after a persistent disable.
+  en=$(svcprop -c -p general/enabled "$N" 2>/dev/null) || true
+}
+"""
+
+_SERVICE_PROBE = _OS + _SERVICE_SMF + r"""
+if [ "$SM_OS" = SunOS ]; then
+  sm_smf
+  d=""
+  case "$E" in
+    true) [ "$en" = true ] || d="$d is not enabled at boot;" ;;
+    false) [ "$en" = false ] || d="$d is enabled at boot;" ;;
+  esac
+  case "$S" in
+    started) [ "$st" = online ] || d="$d is $st, want online;" ;;
+    stopped) [ "$st" = disabled ] || d="$d is $st, want disabled;" ;;
+  esac
+  if [ -z "$d" ]; then echo SM_STATE=ok; else echo "SM_STATE=drift: $N$d"; fi
+  exit 0
+fi
 command -v systemctl >/dev/null 2>&1 || { echo "service needs systemd (systemctl not found)" >&2; exit 4; }
 en=$(systemctl is-enabled -- "$N" 2>/dev/null) || true
 ac=$(systemctl is-active -- "$N" 2>/dev/null) || true
@@ -325,23 +437,41 @@ esac
 if [ -z "$d" ]; then echo SM_STATE=ok; else echo "SM_STATE=drift: $N$d"; fi
 """
 
-_SERVICE_ENFORCE = r"""
+_SERVICE_ENFORCE = _OS + _SERVICE_SMF + r"""
 set -e
+if [ "$SM_OS" = SunOS ]; then
+  sm_smf
+  case "$st" in maintenance)
+    echo "$N is in maintenance. ShiftMule does not clear it: read 'svcs -xv $N', fix the cause, run 'svcadm clear $N', then re-run" >&2; exit 1 ;;
+  esac
+  # -s waits until the service has settled, so the probe that follows is honest.
+  case "$E:$S" in
+    true:*) svcadm enable -s "$N" ;;
+    false:*) svcadm disable -s "$N" ;;
+    :started) svcadm enable -st "$N" ;;
+    :stopped) svcadm disable -st "$N" ;;
+  esac
+  exit 0
+fi
 case "$E" in true) systemctl enable -- "$N" >/dev/null 2>&1 || systemctl enable -- "$N" ;; false) systemctl disable -- "$N" >/dev/null 2>&1 || systemctl disable -- "$N" ;; esac
 case "$S" in started) systemctl start -- "$N" ;; stopped) systemctl stop -- "$N" ;; esac
 """
 
 
+def _is_ssh(name) -> bool:
+    return str(name) in SSH_UNITS or bool(SSH_FMRI_RE.search(str(name)))
+
+
 def _lint_service(problems, notes, where, body, task) -> None:
     if not _keys(problems, where, body, ("name", "enabled", "state"), ("name",)):
         return
-    _match(problems, where, body, "name", UNIT_RE, "a systemd unit name")
+    _match(problems, where, body, "name", UNIT_RE, "a systemd unit name or an SMF FMRI")
     _choice(problems, where, body, "state", ("started", "stopped"))
     if "enabled" in body and not isinstance(body["enabled"], bool):
         problems.append("%s: enabled must be true or false" % where)
     if "enabled" not in body and "state" not in body:
         problems.append("%s: give 'enabled', 'state', or both" % where)
-    if body.get("name") in SSH_UNITS and (body.get("enabled") is False or body.get("state") == "stopped"):
+    if _is_ssh(body.get("name")) and (body.get("enabled") is False or body.get("state") == "stopped"):
         problems.append("%s: refusing to stop or disable %s: ShiftMule reaches the host over SSH" % (where, body["name"]))
 
 
@@ -350,7 +480,7 @@ def _plan_service(body, host) -> Plan:
     env = _assign(N=body["name"], E="" if enabled is None else str(bool(enabled)).lower(), S=body.get("state"))
     bits = [b for b in (None if enabled is None else ("enabled" if enabled else "disabled"), body.get("state")) if b]
     refuse = ""
-    if str(body["name"]) in SSH_UNITS and (enabled is False or body.get("state") == "stopped"):
+    if _is_ssh(body["name"]) and (enabled is False or body.get("state") == "stopped"):
         refuse = "refusing to stop or disable %s: ShiftMule reaches the host over SSH" % body["name"]
     return Plan("%s: %s" % (body["name"], ", ".join(bits)), env + _SERVICE_PROBE, env + _SERVICE_ENFORCE, refuse=refuse)
 
@@ -358,13 +488,20 @@ def _plan_service(body, host) -> Plan:
 # ---------------------------------------------------------------------------
 # package
 # ---------------------------------------------------------------------------
-_PKG_DETECT = r"""
-if command -v dpkg-query >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then PM=apt
+_PKG_DETECT = _OS + r"""
+if [ "$SM_OS" = SunOS ] && command -v pkg >/dev/null 2>&1; then PM=ips
+elif command -v dpkg-query >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then PM=apt
 elif command -v rpm >/dev/null 2>&1 && command -v dnf >/dev/null 2>&1; then PM=dnf
 elif command -v rpm >/dev/null 2>&1 && command -v yum >/dev/null 2>&1; then PM=yum
-else echo "package needs apt-get, dnf or yum on the host" >&2; exit 4; fi
+else echo "package needs apt-get, dnf, yum, or IPS pkg on Solaris and illumos" >&2; exit 4; fi
+if [ "$PM" != ips ]; then
+  for p in "$@"; do
+    case "$p" in */*) echo "'$p' is an IPS package name (it has a slash); this host installs with $PM" >&2; exit 4 ;; esac
+  done
+fi
 has() {
-  if [ "$PM" = apt ]; then [ "$(dpkg-query -W -f='${db:Status-Status}' -- "$1" 2>/dev/null)" = installed ]
+  if [ "$PM" = ips ]; then pkg list -H -- "$1" >/dev/null 2>&1
+  elif [ "$PM" = apt ]; then [ "$(dpkg-query -W -f='${db:Status-Status}' -- "$1" 2>/dev/null)" = installed ]
   else rpm -q -- "$1" >/dev/null 2>&1; fi
 }
 """
@@ -379,9 +516,27 @@ elif [ "$S" = absent ]; then echo "SM_STATE=drift: installed, want absent:$d"
 else echo "SM_STATE=drift: not installed:$d"; fi
 """
 
+# IPS: --deny-new-be makes pkg refuse a change that would need a new boot
+# environment (and so a reboot) instead of quietly creating one. No licence is
+# accepted on the operator's behalf. Exit 4 from pkg means nothing to do.
+# Exit 7 means another pkg client holds the image: a global zone and its zones
+# take turns (seen on Solaris 11.4), so wait for the turn, up to a minute.
 _PKG_ENFORCE = _PKG_DETECT + r"""
 set -e
-if [ "$PM" = apt ]; then
+if [ "$PM" = ips ]; then
+  n=0
+  while :; do
+    rc=0
+    if [ "$S" = absent ]; then pkg uninstall --deny-new-be -- "$@" || rc=$?
+    else pkg install --deny-new-be -- "$@" || rc=$?; fi
+    [ "$rc" -eq 7 ] && [ "$n" -lt 6 ] || break
+    n=$((n + 1))
+    echo "pkg: the image is in use by another pkg client; waiting 10s (try $n of 6)" >&2
+    sleep 10
+  done
+  [ "$rc" -ne 4 ] || rc=0
+  exit "$rc"
+elif [ "$PM" = apt ]; then
   if [ "$S" = absent ]; then DEBIAN_FRONTEND=noninteractive apt-get remove -y -- "$@"
   else DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -- "$@"; fi
 else
@@ -401,10 +556,11 @@ def _lint_package(problems, notes, where, body, task) -> None:
     if names is not None and not isinstance(names, (str, list)):
         problems.append("%s: name must be a package name or a list of them" % where)
     if body.get("state") == "absent":
-        notes.append("%s: state: absent REMOVES packages (apt-get remove / dnf remove); "
+        notes.append("%s: state: absent REMOVES packages (apt-get remove / dnf remove / pkg uninstall); "
                      "configuration files are kept, dependants may go with them" % where)
     else:
-        notes.append("%s: installs packages with apt-get, dnf or yum; needs --apply and passwordless sudo" % where)
+        notes.append("%s: installs packages with apt-get, dnf or yum (IPS pkg on Solaris and illumos); "
+                     "needs --apply and passwordless sudo" % where)
 
 
 def _plan_package(body, host) -> Plan:
@@ -418,7 +574,7 @@ def _plan_package(body, host) -> Plan:
 # ---------------------------------------------------------------------------
 # user / group
 # ---------------------------------------------------------------------------
-_USER_PROBE = r"""
+_USER_PROBE = _linux_only("user") + r"""
 pw=$(getent passwd -- "$N") || true
 if [ -z "$pw" ]; then
   if [ "$S" = absent ]; then echo SM_STATE=ok; else echo "SM_STATE=drift: user $N does not exist"; fi
@@ -496,7 +652,7 @@ def _plan_user(body, host) -> Plan:
     return Plan("user %s: %s" % (body["name"], ", ".join(bits)), env + _USER_PROBE, env + _USER_ENFORCE, refuse=refuse)
 
 
-_GROUP_PROBE = r"""
+_GROUP_PROBE = _linux_only("group") + r"""
 gr=$(getent group -- "$N") || true
 if [ -z "$gr" ]; then
   if [ "$S" = absent ]; then echo SM_STATE=ok; else echo "SM_STATE=drift: group $N does not exist"; fi
@@ -538,7 +694,7 @@ def _plan_group(body, host) -> Plan:
 # ---------------------------------------------------------------------------
 # mount
 # ---------------------------------------------------------------------------
-_MOUNT_PROBE = r"""
+_MOUNT_PROBE = _linux_only("mount") + r"""
 command -v findmnt >/dev/null 2>&1 || { echo "mount needs findmnt (util-linux)" >&2; exit 4; }
 missing() { have=",$1,"; out=""; for o in $(printf '%s' "$O" | tr ',' ' '); do case "$have" in *",$o,"*) ;; *) out="$out $o" ;; esac; done; printf '%s' "$out"; }
 live=$(findmnt -n -o OPTIONS -M "$P" 2>/dev/null | tail -n 1) || true
