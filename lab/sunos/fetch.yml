@@ -1,0 +1,6 @@
+name: sunos-fetch
+description: Bring one file back from each host.
+hosts: all
+tasks:
+  - name: fetch the role file
+    fetch: {src: /etc/shiftmule-lab/role, dest: "./.work/fetched/{{ host.name }}/role"}

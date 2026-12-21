@@ -145,3 +145,84 @@ jobs:
             lab/yard6/.shiftmule/audit/packs/
           include-hidden-files: true
           if-no-files-found: warn
+
+  sunos-lab:
+    name: SunOS lab on ${{ matrix.system.label }}
+    runs-on: ubuntu-latest
+    # A real kernel in a virtual machine: a few minutes to boot, then the
+    # walkthrough. A machine that never answers must not hold a runner for hours.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        system:
+          - {label: "Oracle Solaris 11.4", kind: solaris, host: sol114, alias: solaris}
+          - {label: "OmniOS r151060 (illumos)", kind: omnios, host: omni01, alias: omnios}
+    env:
+      NO_COLOR: "1"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ShiftMule
+        run: python -m pip install -e .
+
+      # Third-party actions, pinned to a commit. They boot the machine under
+      # QEMU on this runner and leave it running, reachable as `ssh <alias>`.
+      # ShiftMule runs on the runner and reaches the machine over SSH, as it
+      # would in use, so nothing is copied into the machine (sync: no).
+      # Solaris 11.4 CBE is Oracle's software under Oracle's licence: free for
+      # development, testing and open-source work.
+      - name: Boot Oracle Solaris 11.4
+        if: matrix.system.kind == 'solaris'
+        uses: vmactions/solaris-vm@1c166978f5a2c1f87f1c9d4d8dd85ae3d1eff6f7  # v1.4.2
+        with:
+          release: "11.4"
+          mem: 4096
+          sync: "no"
+          copyback: false
+          run: |
+            uname -a
+            cat /etc/release
+
+      - name: Boot OmniOS
+        if: matrix.system.kind == 'omnios'
+        uses: vmactions/omnios-vm@aeee92416495d9685b2997d954f6b063ae5b832d  # v1.3.8
+        with:
+          release: "r151060"
+          mem: 4096
+          sync: "no"
+          copyback: false
+          run: |
+            uname -a
+            cat /etc/release
+
+      - name: Make the login user and pin the host key
+        run: lab/sunos/lab.sh adopt ${{ matrix.system.host }} ${{ matrix.system.kind }} ${{ matrix.system.alias }}
+
+      - name: Census, refusal, apply, drift, repair, copy by tar, evidence pack
+        run: lab/sunos/lab.sh check
+
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          ssh -G ${{ matrix.system.alias }} | grep -E '^(hostname|port|user|identityfile) ' || true
+          cat lab/sunos/.work/inventory.yml || true
+          ssh ${{ matrix.system.alias }} 'svcs -x; tail -n 30 /var/svc/log/network-ssh:default.log' || true
+
+      - name: Keep the census and the evidence pack
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sunos-evidence-${{ matrix.system.kind }}
+          path: |
+            lab/sunos/.shiftmule/census/
+            lab/sunos/.shiftmule/audit/packs/
+          include-hidden-files: true
+          if-no-files-found: warn

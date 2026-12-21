@@ -63,6 +63,7 @@ def run_census(pattern: str = "all", *, inventory: str | None = None, forks: int
                   ("clock skew %+ds" % card["clock_skew_sec"]) if card.get("clock_skew_sec") else "",
                   "" if f.get("has_rsync") == "yes" else "no rsync",
                   "census only" if card.get("tier") == platforms_mod.CENSUS_ONLY else "",
+                  "limited" if card.get("tier") == platforms_mod.LIMITED else "",
                   platforms_mod.in_plan(f)[1]]
         sink.ok("%-*s  %-8s %-16s init=%-8s pkg=%-8s sum=%-10s %s" % (
             width, card["host"], f.get("os_id", "?"), f.get("os_version", "?"), f.get("init", "?"),
@@ -137,7 +138,7 @@ def run_platforms() -> int:
     """Print what ShiftMule can do on each kind of host, and where the last
     census put each host. Reads local files only."""
     sink = Sink()
-    sink.head1("shiftmule yard platforms — what is supported, and what is only planned")
+    sink.head1("shiftmule yard platforms — what is supported, what is limited, and what is only planned")
     verbs = [v for v, _ in platforms_mod.LINUX_GNU.verbs]
     sink.log("%s  %-22s %-12s %s%s" % (sink.c["dim"], "platform", "tier", " ".join("%-12s" % v for v in verbs), sink.c["rst"]))
     for platform in platforms_mod.ALL:
@@ -152,6 +153,7 @@ def run_platforms() -> int:
             sink.info(note)
     sink.head2("What the words mean")
     sink.log("  yes        tested; a task may rely on it")
+    sink.log("  refused    not offered on this platform: a task of that type stops and says so")
     sink.log("  planned    in the Unix plan (docs/unix-plan.md); not implemented")
     sink.log("  read-only  planned, and only to read state: no change until a real machine has been tested")
     sink.log("  no         not planned")

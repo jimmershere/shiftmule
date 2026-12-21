@@ -1,0 +1,6 @@
+name: sunos-rsync-absent
+description: Take rsync off a host with IPS, so the next copy has to go by tar. The lab puts it back afterwards.
+hosts: all
+tasks:
+  - name: rsync is not installed
+    package: {name: network/rsync, state: absent}

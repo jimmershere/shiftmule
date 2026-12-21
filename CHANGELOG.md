@@ -8,6 +8,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Limited support for Oracle Solaris 11.4 and illumos (OmniOS), x86_64**
+  (`docs/unix-plan.md`, `docs/lab-sunos.md`). A first slice, run against real
+  kernels on every change: a Solaris 11.4.90 global zone, a non-global zone,
+  and OmniOS r151060.
+  - **What works**: `yard census`, `shell`, `sync`, `fetch`, `file`, `line`,
+    `service` and `package`, with `--assess`, drift and repair.
+  - **`service` speaks SMF.** The name must be an FMRI with a colon matching
+    one instance. `enabled` is `svcadm enable` / `disable` (persistent, and it
+    starts or stops the service); `state` alone is a temporary change (`-t`);
+    the two must agree when both are given. A service in maintenance is
+    reported, never cleared. `svc:/network/ssh:default` cannot be stopped.
+  - **`package` speaks IPS**, with `--deny-new-be`: `pkg` is never allowed to
+    create a boot environment, and no licence is accepted for the operator. It
+    waits up to a minute when another `pkg` client holds the image (a global
+    zone and its zones take turns).
+  - **`file` and `line` use POSIX tools only** off Linux (`ls -ld`, XPG4
+    `awk`, `cp -p`): no GNU `stat`, no `chmod --reference`.
+  - **Copy without rsync** (`src/shiftmule/playbook/tarcopy.py`): when the
+    census shows a Solaris or illumos host has no `rsync`, `sync` compares
+    SHA-256 on both sides (`digest` on the host), sends only what differs as a
+    ustar stream into `tar xpof -`, and checks again. `exclude` means what it
+    means for rsync, because the control node's `rsync --dry-run` makes the
+    list. It never deletes: `delete: true` is refused. `fetch` brings one
+    regular file back through `cat`, written owner-only (`0600`).
+  - **Pre-flight platform check** (`src/shiftmule/yard/preflight.py`): `run`
+    reads each host's census postcard and names every task that has no form
+    there (`sysctl`, `mount`, `user`, `group`; a systemd unit name on an SMF
+    host; an FMRI or an IPS name on a Linux host; `delete: true` where the copy
+    would go by tar). Such a host is skipped like a contract refusal. A host
+    with no postcard is driven exactly as before, and a task behind a `when:`
+    is left to the run.
+  - **`lab/sunos`**: boots OmniOS and Solaris 11.4 under QEMU/KVM, installs a
+    non-global zone, and `./lab.sh check` runs the whole walkthrough with
+    assertions. Solaris is downloaded only with `LAB_SOLARIS=accept`. CI runs
+    the check against Solaris 11.4 and OmniOS.
+  - New tier `limited` and verb status `refused` in `shiftmule yard platforms`.
+    illumos is told apart from Oracle Solaris (`family: illumos`).
 - **Yard** (`docs/yard.md`): four optional pieces that tell you which hosts can
   take a playbook before anything is touched. A playbook with no `needs:` and a
   project with no `policy:` behave exactly as before.
@@ -73,6 +110,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     census put in `census-only`. It does not stop the run.
 
 ### Changed
+- **Census** (`census.sh`): on a SunOS kernel `arch` is `isainfo -n` (`amd64`,
+  not the `i86pc` that `uname -m` prints), `nproc` falls back to `psrinfo`
+  (Solaris 11.4 has no `getconf NPROCESSORS_ONLN`), `checksum_tool` prefers the
+  core `digest` over the optional `sha256sum`, and a host with no
+  `/etc/os-release` reports `uname -v` as its release. New key `os_build`
+  (`BUILD_ID` from os-release; on Solaris the update level). Linux postcards
+  gain an empty or distribution-supplied `os_build` and are otherwise unchanged.
+- **Solaris 11.4 moved from `census-only` to `limited`**; AIX stays
+  `census-only`. The warning `run --apply` prints for a census-only host now
+  fires for AIX alone. The checksum ladder asks `digest` first on SunOS.
+- `shell` and every resource run under `sh -c` instead of `bash -c` on a host
+  whose fresh census postcard says it has no bash. Hosts with bash, and hosts
+  with no postcard, are unchanged.
+- Lint accepts an SMF FMRI as a `service` name and an IPS name (with a slash)
+  as a `package` name. A name of the wrong kind for a host is refused when the
+  host's kind is known, and by the task itself on the host otherwise.
 - Playbook ledger events gain `change`, `needs`, `applied`, `skipped` and
   `failed` when a run uses `--change` or `needs:`; events from runs that use
   neither are unchanged. No new schema file.

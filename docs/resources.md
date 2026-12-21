@@ -89,7 +89,7 @@ still win at boot; ShiftMule does not look there.
 
 ### `service`
 
-A systemd unit.
+A systemd unit. On Solaris and illumos, an SMF service instance.
 
 | Key | Meaning |
 | --- | --- |
@@ -100,6 +100,12 @@ A systemd unit.
 `enabled: false` is satisfied by a unit that is not installed. Lint and the
 runner both refuse to stop or disable `ssh`/`sshd`.
 
+On an SMF host `name` must be an FMRI with a colon, such as
+`svc:/system/cron:default`, matching exactly one instance. `svcadm enable`
+both enables and starts, so `enabled` and `state` must agree when both are
+given; `state` alone is a temporary change that lasts until the next boot.
+See [Services are FMRIs](unix-plan.md#services-are-fmris).
+
 ### `package`
 
 | Key | Meaning |
@@ -107,10 +113,12 @@ runner both refuse to stop or disable `ssh`/`sshd`.
 | `name` | One name or a list. |
 | `state` | `present` (default) or `absent`. |
 
-Works with `apt-get`, `dnf` or `yum`, whichever the host has. Installing and
-removing always run under `sudo -n`. `state: absent` removes packages with
-`apt-get remove` or `dnf remove`; lint notes every one, because dependants can
-go with them.
+Works with `apt-get`, `dnf` or `yum`, whichever the host has, and with IPS
+`pkg` on Solaris and illumos. Installing and removing always run under
+`sudo -n`. `state: absent` removes packages with `apt-get remove`,
+`dnf remove` or `pkg uninstall`; lint notes every one, because dependants can
+go with them. IPS never gets to create a boot environment:
+[Packages are IPS](unix-plan.md#packages-are-ips).
 
 ### `user` and `group`
 
@@ -189,7 +197,11 @@ it), mount options, and reloading sshd. Read it before you apply it.
 
 - No templates, loops or handlers. A service that must reload after a `line`
   change needs its own `shell` task.
-- `service` needs systemd. `package` needs apt, dnf or yum.
+- `service` needs systemd, or SMF on Solaris and illumos. `package` needs apt,
+  dnf or yum, or IPS there.
+- `sysctl`, `mount`, `user` and `group` are Linux only. On Solaris and illumos
+  they stop with a message and change nothing
+  ([what works there](unix-plan.md#the-rules-on-solaris-and-illumos)).
 - The `dnf` path runs in CI against Oracle Linux 8 and 9 and Rocky Linux 9
   ([Supported systems](platforms.md)). The `yum`-only path and SELinux
   relabelling after `line` and `mount` are covered by unit tests only.

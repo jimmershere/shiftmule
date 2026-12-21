@@ -27,10 +27,14 @@ A control node runs `shiftmule`; target hosts only need `sshd`, `python3`, `rsyn
   `command -v`), `pack.py` (`audit pack`: one HTML evidence pack per change id).
   `src/shiftmule/change.py` is the change gate (`policy.require_change`,
   `--change`); it fails closed. Commands: `yard census|contract|platforms`, `audit pack`.
-  `platforms.py` (tiers) and `ladders.py` (checksum/copy selection) are the Unix-plan
-  framework: Solaris and AIX are **census-only stubs**, never run on a real machine.
-  Do not wire `ladders` into a task or claim a verb for them without one
-  (`docs/unix-plan.md`); `tests/test_python_yard_platforms.py` enforces both.
+  `platforms.py` (tiers), `ladders.py` (checksum/copy selection) and `preflight.py`
+  (tasks a host's kind cannot take) are the Unix-plan framework (`docs/unix-plan.md`).
+  **Solaris 11.4 and illumos are `limited`**: resource scripts branch on `uname -s`
+  (SMF, IPS, POSIX `file`/`line`), `playbook/tarcopy.py` copies without rsync, and
+  `lab/sunos` runs all of it on real kernels (also in CI). Change a SunOS branch only
+  with that lab green. **AIX is a census-only stub**, never run on a real machine: do
+  not wire `ladders` into a task for it or claim a verb without one;
+  `tests/test_python_yard_platforms.py` enforces that.
 - `src/shiftmule/legacy.py` — the ONLY module that knows the former name
   (Local-81): `local81` command alias, `.local81/` adoption, old env vars and
   schema ids. Never write the old spelling anywhere else.

@@ -348,7 +348,8 @@ not be asked.
 ### `yard platforms`
 
 Prints what ShiftMule can do on each kind of host — `supported` (Linux with GNU
-tools and systemd), `census-only` (Solaris 11.4, AIX 7.2 / 7.3) or `untested` —
+tools and systemd), `limited` (Solaris 11.4 and illumos), `census-only` (AIX
+7.2 / 7.3) or `untested` —
 and which tier the latest census put each of your hosts in. It takes no options,
 reads local files only and contacts nothing. See
 [Supported systems](platforms.md) and [the Unix plan](unix-plan.md).

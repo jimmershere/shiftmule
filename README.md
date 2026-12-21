@@ -89,7 +89,8 @@ Most people start with playbooks. The plan-based path starts at
 
 Requires Python 3.12+, `ssh` and `rsync` on the control node (plan-based deploys
 also use `bash`, `find` and `sha256sum`). Targets need `sshd`, `rsync` and a shell.
-Tested on the Debian family and the RHEL family, including Oracle Linux 8 and 9:
+Tested on the Debian family and the RHEL family, including Oracle Linux 8 and 9,
+with limited support for Oracle Solaris 11.4 and illumos (SMF, IPS, no rsync needed):
 [docs/platforms.md](docs/platforms.md).
 
 ```bash

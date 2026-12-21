@@ -59,8 +59,8 @@ Each task has exactly one type, plus optional attributes.
 
 | Type | Does | Notes |
 | --- | --- | --- |
-| `shell: "cmd"` | Runs a command on the target. | One ssh invocation; `bash -c`. |
-| `sync: {src, dest, exclude, delete}` | rsync control node → target. | `delete: true` removes target files absent from the source. Lint flags it every time. |
+| `shell: "cmd"` | Runs a command on the target. | One ssh invocation; `bash -c` (`sh -c` on a host whose census shows no bash). |
+| `sync: {src, dest, exclude, delete}` | rsync control node → target. | `delete: true` removes target files absent from the source. Lint flags it every time. A Solaris or illumos host with no rsync is [copied to with tar](unix-plan.md#copy-without-rsync), which never deletes. |
 | `fetch: {src, dest}` | rsync target → control node. | `src: stdout:REG` writes a registered task's output to a local file instead. |
 | `local: "cmd"` | Runs a command **on the control node**, once per host. | No `become`. For builds, local checks, API calls. |
 | `pause: {prompt}` | Asks a human to confirm. | `--yes` auto-approves; without a terminal and without `--yes` it refuses. |
