@@ -31,13 +31,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     ustar stream into `tar xpof -`, and checks again. `exclude` means what it
     means for rsync, because the control node's `rsync --dry-run` makes the
     list. It never deletes: `delete: true` is refused. `fetch` brings one
-    regular file back through `cat`.
+    regular file back through `cat`, written owner-only (`0600`).
   - **Pre-flight platform check** (`src/shiftmule/yard/preflight.py`): `run`
     reads each host's census postcard and names every task that has no form
     there (`sysctl`, `mount`, `user`, `group`; a systemd unit name on an SMF
     host; an FMRI or an IPS name on a Linux host; `delete: true` where the copy
     would go by tar). Such a host is skipped like a contract refusal. A host
-    with no postcard is driven exactly as before.
+    with no postcard is driven exactly as before, and a task behind a `when:`
+    is left to the run.
   - **`lab/sunos`**: boots OmniOS and Solaris 11.4 under QEMU/KVM, installs a
     non-global zone, and `./lab.sh check` runs the whole walkthrough with
     assertions. Solaris is downloaded only with `LAB_SOLARIS=accept`. CI runs

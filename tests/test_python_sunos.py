@@ -332,6 +332,20 @@ def test_preflight_names_what_a_sunos_host_cannot_take() -> None:
         "task 2: 'network/rsync' is an IPS package name; this host installs with dnf"]
 
 
+def test_preflight_leaves_a_guarded_task_to_the_run() -> None:
+    """A playbook for two kinds of host guards its Linux-only tasks with `when`.
+    Such a task may never run on the Solaris host, so it must not get the whole
+    host refused; if it does run there, the task itself still refuses."""
+    mixed = {"tasks": [
+        {"name": "group", "group": {"name": "ops"}, "when": "host.kind == 'linux'"},
+        {"name": "never", "sysctl": {"name": "net.ipv4.ip_forward", "value": 0}, "when": False},
+        {"name": "svc", "service": {"name": "cron.service", "state": "started"}, "when": "{{ linux }}"},
+        {"name": "smf", "service": {"name": CRON, "state": "started"}}]}
+    assert preflight.playbook_problems(mixed, SOLARIS) == []
+    mixed["tasks"].append({"name": "bare", "user": {"name": "ops"}})
+    assert preflight.playbook_problems(mixed, SOLARIS) == ["bare: user is Linux only and has no form on Solaris 11.4"]
+
+
 def test_the_copy_goes_by_tar_only_where_that_has_been_run() -> None:
     assert ladders.sync_method(SOLARIS) == "rsync", "a Solaris host with rsync keeps rsync"
     assert ladders.sync_method(SOLARIS_NO_RSYNC) == "tar" and ladders.sync_method(dict(OMNIOS, has_rsync="no")) == "tar"
@@ -396,6 +410,23 @@ def test_tar_copy_of_one_file_follows_rsync_naming(tree: Path, tmp_path: Path, s
     assert (tmp_path / "new" / "motd").read_text() == "core\n", "a path that is not a directory names the file"
     assert tarcopy.copy(one, str(tmp_path / "new" / "motd"), wrap_with(shell)).sent == 0
     assert tarcopy.copy(one, str(tmp_path / "made") + "/", wrap_with(shell)).sent == 1 and (tmp_path / "made" / "role").exists()
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_link_to_a_directory_is_copied_as_the_link_it_is(tree: Path, tmp_path: Path, shell: str) -> None:
+    """rsync -a sends a symbolic link as a link. Named without a trailing slash,
+    a link to a directory is one item, and a dest that is not a directory names it."""
+    link = tmp_path / "live"
+    link.symlink_to(tree / "conf.d")
+    one = tarcopy.list_local(str(link))
+    assert one.single and [(e.rel, e.kind) for e in one.entries] == [("live", "L")]
+    dest = tmp_path / "far" / "current"
+    assert tarcopy.copy(one, str(dest), wrap_with(shell)).sent == 1
+    assert dest.is_symlink() and os.readlink(dest) == str(tree / "conf.d")
+    assert tarcopy.copy(one, str(dest), wrap_with(shell)).sent == 0
+    # With the slash it is the directory's contents, as with rsync.
+    inside = tarcopy.list_local(str(link) + "/")
+    assert not inside.single and [e.rel for e in inside.entries] == ["app.conf"]
 
 
 def test_tar_copy_refuses_instead_of_guessing(tree: Path, tmp_path: Path) -> None:
@@ -470,6 +501,25 @@ def test_fetch_brings_one_file_back_through_cat(tree: Path, tmp_path: Path) -> N
     assert written == str(tmp_path / "back" / "role")
     with pytest.raises(tarcopy.CopyError, match="fetching a directory needs rsync on the host"):
         tarcopy.fetch_file(wrap_with("sh"), str(tree / "conf.d"), str(tmp_path / "back" / "d"))
+
+
+def test_a_fetched_file_is_never_world_readable(tree: Path, tmp_path: Path) -> None:
+    """cat carries no mode. Whatever the local umask, and whatever was there
+    before, the file arrives 0600 and no partial file is left behind."""
+    secret = tree / "key.pem"
+    secret.write_text("PRIVATE\n")
+    secret.chmod(0o600)
+    target = tmp_path / "back" / "key.pem"
+    old_umask = os.umask(0o022)
+    try:
+        tarcopy.fetch_file(wrap_with("sh"), str(secret), str(target))
+        assert oct(target.stat().st_mode & 0o777) == "0o600"
+        target.chmod(0o644)   # an existing, looser file is replaced, not written through
+        tarcopy.fetch_file(wrap_with("sh"), str(secret), str(target))
+        assert oct(target.stat().st_mode & 0o777) == "0o600" and target.read_text() == "PRIVATE\n"
+    finally:
+        os.umask(old_umask)
+    assert [p.name for p in target.parent.iterdir()] == ["key.pem"]
 
 
 def test_sha256_is_the_same_number_here_and_on_the_host(tmp_path: Path) -> None:

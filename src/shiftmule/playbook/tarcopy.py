@@ -96,7 +96,9 @@ def list_local(src: str, exclude: list[str] | None = None, timeout: float | None
     if proc.returncode != 0:
         raise CopyError("could not list %s: %s" % (src, (proc.stderr.strip().splitlines() or ["rsync failed"])[-1]))
     base = src if src.endswith("/") else os.path.dirname(src.rstrip("/")) or "."
-    listing = Listing(single=not src.endswith("/") and not os.path.isdir(src))
+    # A symbolic link is one thing to copy, whatever it points at: rsync -a
+    # sends the link itself, so it is not looked through here either.
+    listing = Listing(single=not src.endswith("/") and (os.path.islink(src) or not os.path.isdir(src)))
     for name in proc.stdout.splitlines():
         rel = name.rstrip("/")
         if rel in ("", "."):
@@ -127,7 +129,12 @@ echo "SM_SUM=$SM_SUM"
 # One file sent to a path that is not a directory names the file itself, as
 # with rsync; a trailing slash always means a directory.
 case "$D" in */) ONE=0 ;; esac
-if [ "$ONE" = 1 ] && [ ! -d "$D" ]; then
+# A link sent to a path that is already a link replaces that link. Looking
+# through it would put the second run's link somewhere the first run's is not.
+NAMES=0
+if [ "$ONE" = 1 ] && [ ! -d "$D" ]; then NAMES=1; fi
+if [ "$ONE" = 1 ] && [ "$LNK" = 1 ] && [ -L "$D" ]; then NAMES=1; fi
+if [ "$NAMES" = 1 ]; then
   R=$(dirname "$D"); echo "SM_ROOT=$R"; echo "SM_RENAME=1"
 else
   R=$D; echo "SM_ROOT=$R"
@@ -179,8 +186,8 @@ class Remote:
     state: dict = field(default_factory=dict)   # rel -> (kind, sha-or-link-target)
 
 
-def _manifest(wrap, dest: str, names: list[str], single: bool, timeout) -> Remote:
-    script = _assign(D=dest, ONE="1" if single else "0") + _MANIFEST
+def _manifest(wrap, dest: str, names: list[str], single: bool, timeout, link: bool = False) -> Remote:
+    script = _assign(D=dest, ONE="1" if single else "0", LNK="1" if link else "0") + _MANIFEST
     rc, out, err = _run(wrap(script), ("\n".join(names) + "\n").encode("utf-8"), timeout)
     if rc != 0:
         raise CopyError(_last(err, "the host could not be read (rc=%d)" % rc))
@@ -234,7 +241,7 @@ def copy(listing: Listing, dest: str, wrap, timeout: float | None = None) -> Out
         raise CopyError("dest %r must be an absolute path for a copy by tar" % dest)
     entries = listing.entries
     names = [e.rel for e in entries]
-    remote = _manifest(wrap, dest, names, listing.single, timeout)
+    remote = _manifest(wrap, dest, names, listing.single, timeout, link=listing.single and entries[0].kind == "L")
     if remote.rename:
         # One file sent to a path that is not a directory: dest is its new name.
         names = [os.path.basename(dest)]
@@ -276,7 +283,11 @@ def copy(listing: Listing, dest: str, wrap, timeout: float | None = None) -> Out
 
 def fetch_file(wrap, src: str, dest: str, timeout: float | None = None) -> tuple[str, int]:
     """One regular file from a host without rsync: ``cat`` over ssh, written
-    beside ``dest`` and moved into place. Returns ``(path written, bytes)``."""
+    beside ``dest`` and moved into place. Returns ``(path written, bytes)``.
+
+    The file arrives readable by its owner only (0600), from its first byte:
+    ``cat`` carries no mode, and a file worth fetching from a server is not to
+    be left world-readable by a local umask. Loosen it afterwards if you mean to."""
     script = _assign(P=src) + ('[ -f "$P" ] || { echo "$P is not a regular file on this host '
                                '(fetching a directory needs rsync on the host)" >&2; exit 4; }\ncat < "$P"\n')
     try:
@@ -289,8 +300,15 @@ def fetch_file(wrap, src: str, dest: str, timeout: float | None = None) -> tuple
         raise CopyError(_last(proc.stderr.decode("utf-8", "replace"), "fetch failed (rc=%d)" % proc.returncode))
     target = os.path.join(dest, os.path.basename(src)) if dest.endswith("/") or os.path.isdir(dest) else dest
     os.makedirs(os.path.dirname(os.path.abspath(target)) or ".", exist_ok=True)
-    partial = target + ".shiftmule.part"
-    with open(partial, "wb") as fh:
-        fh.write(proc.stdout)
-    os.replace(partial, target)
+    # mkstemp creates the file 0600 and exclusively, so no other local user can
+    # read it, or plant a link in its place, while it is being written.
+    handle, partial = tempfile.mkstemp(prefix=os.path.basename(target) + ".shiftmule.", dir=os.path.dirname(os.path.abspath(target)))
+    try:
+        with os.fdopen(handle, "wb") as fh:
+            fh.write(proc.stdout)
+        os.replace(partial, target)
+    except OSError as exc:
+        if os.path.exists(partial):
+            os.unlink(partial)
+        raise CopyError("could not write %s: %s" % (target, exc))
     return target, len(proc.stdout)

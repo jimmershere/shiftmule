@@ -97,7 +97,7 @@ with a message telling you to take a census.
 | --- | --- |
 | `shell` | `bash -c` where the host has bash (both do by default); `/bin/sh` (ksh93) when the census says it has none. |
 | `sync` | `rsync` when the host has it. When the census shows no `rsync`: [tar over ssh](#copy-without-rsync). |
-| `fetch` | `rsync` when the host has it. Otherwise one regular file through `cat`; a directory is refused. |
+| `fetch` | `rsync` when the host has it. Otherwise one regular file through `cat`, written owner-only (`0600`) because `cat` carries no mode; a directory is refused. |
 | `file`, `line` | POSIX tools only: `ls -ld` and XPG4 `awk`, no GNU `stat`, no `chmod --reference`. `line` refuses a symbolic link instead of replacing it with a file. |
 | `service` | SMF. [See below](#services-are-fmris). |
 | `package` | IPS. [See below](#packages-are-ips). |
@@ -191,6 +191,10 @@ every host exits `4`.
 
 The tasks refuse the same things themselves on the host, so a missing or stale
 postcard costs a clear failure, not a wrong change.
+
+A task with a `when:` is left out of this check. In a playbook that serves
+Linux and Solaris hosts, guard the Linux-only tasks and the run decides, host
+by host, whether each applies.
 
 ## One ladder, still no agent
 

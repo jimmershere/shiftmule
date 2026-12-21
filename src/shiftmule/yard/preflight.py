@@ -6,7 +6,8 @@ knows which commands a host has. This is the third reader: it knows what
 have no form there — before a run opens a socket to it.
 
 It only speaks when it is sure. A host with no postcard, a templated name it
-cannot read yet, a Linux host: nothing is said and nothing changes. What it
+cannot read yet, a task behind a ``when:`` (the run decides whether it applies
+to this host), a Linux host: nothing is said and nothing changes. What it
 refuses is refused again by the task itself on the host, so a stale or missing
 postcard costs a clear failure, never a wrong change.
 """
@@ -33,6 +34,11 @@ def playbook_problems(doc: dict, facts: dict[str, str] | None) -> list[str]:
     problems: list[str] = []
     for i, task in enumerate(doc.get("tasks") or []):
         if not isinstance(task, dict):
+            continue
+        # A guarded task may never run on this host: that is what the guard is
+        # for in a playbook that serves two kinds of host. Leave it to the run,
+        # where the task itself still refuses what it cannot do.
+        if task.get("when") is not None:
             continue
         label = task.get("name") or "task %d" % (i + 1)
         if limited:
