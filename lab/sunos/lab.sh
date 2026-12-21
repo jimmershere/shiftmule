@@ -85,6 +85,18 @@ root_ssh() { # PORT [ssh args...]
       -o UserKnownHostsFile="$work/known_hosts.setup" -o StrictHostKeyChecking=accept-new -p "$port" root@127.0.0.1 "$@"
 }
 
+# A new disk is a new machine with a new host key. Forget the old one, or ssh
+# would rightly refuse to talk to what looks like an impostor.
+forget() { # PORT...
+  local port file
+  for port in "$@"; do
+    for file in "$work/known_hosts" "$work/known_hosts.setup"; do
+      [ ! -f "$file" ] || ssh-keygen -q -R "[127.0.0.1]:$port" -f "$file" >/dev/null 2>&1 || true
+      rm -f "$file.old"
+    done
+  done
+}
+
 fetch() { # URL DEST
   [ -f "$2" ] && return 0
   say "downloading $(basename "$2")"
@@ -178,7 +190,10 @@ up_omnios() {
   if ! running "$name"; then
     fetch "$OMNIOS_URL" "$images/omnios.cloud.qcow2"
     echo "$OMNIOS_SHA  $images/omnios.cloud.qcow2" | sha256sum -c --quiet - || die "the OmniOS image does not match its published SHA-256"
-    [ -f "$dir/disk.qcow2" ] || qemu-img create -q -f qcow2 -F qcow2 -b "$images/omnios.cloud.qcow2" "$dir/disk.qcow2" 20G
+    if [ ! -f "$dir/disk.qcow2" ]; then
+      qemu-img create -q -f qcow2 -F qcow2 -b "$images/omnios.cloud.qcow2" "$dir/disk.qcow2" 20G
+      forget "$OMNIOS_PORT"
+    fi
     printf 'instance-id: sunos-lab-omni01\nlocal-hostname: omni01\n' > "$dir/seed/meta-data"
     printf '#cloud-config\ndisable_root: false\nssh_authorized_keys:\n  - %s\n' "$(cat "$work/id_ed25519.pub")" > "$dir/seed/user-data"
     $(iso_tool) -quiet -output "$dir/seed.iso" -volid cidata -joliet -rock "$dir/seed/user-data" "$dir/seed/meta-data"
@@ -233,8 +248,12 @@ XML
 }
 
 up_zone() {
-  local key; key="$(cat "$work/id_ed25519.pub")"
-  if ! root_ssh "$SOLARIS_PORT" "zoneadm -z $ZONE_NAME list -p 2>/dev/null" | grep -q ":installed:\|:running:"; then
+  local key i st; key="$(cat "$work/id_ed25519.pub")"
+  # Install only a zone that does not exist yet. One that is installed, ready,
+  # running or on its way between them (the machine has just booted) is left alone.
+  st="$(root_ssh "$SOLARIS_PORT" "zoneadm -z $ZONE_NAME list -p 2>/dev/null" | cut -d: -f3 || true)"
+  [ "$st" != incomplete ] || die "zone $ZONE_NAME is half installed. Remove it on sol114 (zoneadm -z $ZONE_NAME uninstall -F), then run up again."
+  if [ -z "$st" ] || [ "$st" = configured ]; then
     say "sol114: installing non-global zone $ZONE_NAME from Oracle's package repository (several minutes)"
     zone_profile | root_ssh "$SOLARIS_PORT" "cat > /root/$ZONE_NAME-profile.xml"
     root_ssh "$SOLARIS_PORT" sh -s <<ZONE
@@ -256,7 +275,6 @@ rm -f /root/$ZONE_NAME-profile.xml
 ZONE
   fi
   say "sol114$ZONE_NAME: waiting for the zone's sshd"
-  local i st
   # The zone boots with the machine (autoboot). Only boot it by hand if it is
   # sitting at "installed", and never mind losing a race with the system's own boot.
   for i in $(seq 1 60); do
@@ -284,7 +302,11 @@ up_solaris() {
   mkdir -p "$dir"
   if ! running "$name"; then
     img="$(solaris_image)"
-    [ -f "$dir/disk.qcow2" ] || qemu-img create -q -f qcow2 -F qcow2 -b "$img" "$dir/disk.qcow2"
+    if [ ! -f "$dir/disk.qcow2" ]; then
+      qemu-img create -q -f qcow2 -F qcow2 -b "$img" "$dir/disk.qcow2"
+      rm -f "$dir/lab-key-installed"
+      forget "$SOLARIS_PORT" "$ZONE_PORT"
+    fi
     # shellcheck disable=SC2046
     qemu-system-x86_64 $(qemu_common "$name") -m "${LAB_SOLARIS_MEM:-4096}" -rtc base=utc,clock=host,driftfix=slew \
       -global kvm-pit.lost_tick_policy=delay -vga virtio \
