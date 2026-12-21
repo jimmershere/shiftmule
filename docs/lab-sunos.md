@@ -74,7 +74,7 @@ LAB_SOLARIS=accept ./lab.sh up     # first time: downloads, boots, installs zone
 eval "$(./lab.sh env)"             # point `shiftmule` at the lab, in this shell only
 ```
 
-Later starts take about two minutes. Everything the lab writes stays in
+Later starts take about a minute. Everything the lab writes stays in
 `lab/sunos/`: images, disks, the SSH key, pinned host keys and the inventory
 in `.work/`, run records and the ledger in `.shiftmule/`. Your own
 `~/.ssh/known_hosts` is not touched.
