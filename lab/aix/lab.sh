@@ -219,7 +219,8 @@ cmd_clean() {
   local name lab_dir
   while IFS='|' read -r name _ _ _ _ lab_dir _; do
     [ -n "$name" ] || continue
-    case "$lab_dir" in */shiftmule-lab) host_ssh "$name" "rm -r '$lab_dir'" 2>/dev/null && say "$name: removed $lab_dir" || say "$name: nothing to remove" ;; esac
+    # </dev/null: ssh must not read the host list this loop is reading.
+    case "$lab_dir" in */shiftmule-lab) host_ssh "$name" "rm -r '$lab_dir'" </dev/null 2>/dev/null && say "$name: removed $lab_dir" || say "$name: nothing to remove" ;; esac
   done < "$state"
 }
 
