@@ -1,0 +1,3 @@
+#!/bin/sh
+# STAND-IN for `oslevel -s`. This is not AIX.
+echo 7300-02-02-2420

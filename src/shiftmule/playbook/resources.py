@@ -25,6 +25,11 @@ and ``package`` speaks IPS; ``sysctl``, ``mount``, ``user`` and ``group`` say
 they are Linux only and stop before changing anything. The scripts are POSIX
 ``sh``: they run under bash, dash and ksh93 alike.
 
+On **AIX** every script stops at its first lines: AIX is census only. The AIX
+slice exists (POSIX ``file`` and ``line``; ``service`` reads SRC subsystems and
+never changes one) and is reached only when the control node sets the preview
+switch, which the scripts receive as ``SM_AIX_PREVIEW``. It has never run on AIX.
+
 Drift reasons are written to the terminal only. They never contain file
 content, because a config line may be a secret.
 """
@@ -34,6 +39,8 @@ from __future__ import annotations
 import re
 import shlex
 from dataclasses import dataclass
+
+from shiftmule.yard.platforms import aix_preview
 
 RESOURCE_TYPES = ("file", "line", "sysctl", "service", "package", "user", "group", "mount")
 
@@ -76,6 +83,16 @@ case "$SM_OS" in
   SunOS)
     PATH=/usr/sbin:/usr/bin:/sbin:$PATH; export PATH
     [ ! -x /usr/xpg4/bin/awk ] || SM_AWK=/usr/xpg4/bin/awk ;;
+  AIX)
+    PATH=$PATH:/usr/sbin:/usr/bin; export PATH ;;
+esac
+"""
+
+# The first lines of every resource script, probe and enforce alike. An AIX
+# host goes no further unless the control node set the preview switch.
+_AIX_GATE = r"""
+case "$(uname -s 2>/dev/null)" in AIX)
+  [ "${SM_AIX_PREVIEW:-0}" = 1 ] || { echo "AIX is census only in this release: no task but shell is run there, because none has been proved on a real AIX system (docs/unix-plan.md)" >&2; exit 4; } ;;
 esac
 """
 
@@ -393,6 +410,19 @@ def _plan_sysctl(body, host) -> Plan:
 # boot; and the two together must agree. A service in maintenance is reported
 # and left alone: clearing it is an operator's decision.
 _SERVICE_SMF = r"""
+# SRC on AIX, read only. A subsystem is active or inoperative; ShiftMule says
+# which and never runs startsrc or stopsrc. SRC has no enabled-at-boot switch
+# of its own (that is /etc/inittab or an rc file), so `enabled` has no form.
+sm_src() {
+  case "$N" in -*|*.service|*.socket|*.timer|*.target|*@*|*/*|*:*)
+    echo "'$N' is not an SRC subsystem name: on this host services are SRC subsystems (list them with: lssrc -a)" >&2; exit 4 ;;
+  esac
+  [ -z "$E" ] || { echo "$N: SRC has no enabled-at-boot switch (that is /etc/inittab or an rc file), so 'enabled' has no form on AIX; give 'state' alone" >&2; exit 4; }
+  out=$(LC_ALL=C lssrc -s "$N" 2>/dev/null) || { echo "no SRC subsystem named '$N' on this host (list them with: lssrc -a)" >&2; exit 4; }
+  st=$(printf '%s\n' "$out" | "$SM_AWK" 'NR == 2 {print $NF}')
+  [ -n "$st" ] || { echo "could not read the status of '$N' from lssrc" >&2; exit 4; }
+}
+
 sm_smf() {
   case "$N" in -*) echo "'$N' is not an SMF service name" >&2; exit 4 ;; esac
   case "$N" in *:*) ;; *) echo "'$N' is not an SMF service: on this host a name must be an FMRI with a colon, such as network/ssh:default" >&2; exit 4 ;; esac
@@ -408,6 +438,16 @@ sm_smf() {
 """
 
 _SERVICE_PROBE = _OS + _SERVICE_SMF + r"""
+if [ "$SM_OS" = AIX ]; then
+  sm_src
+  d=""
+  case "$S" in
+    started) [ "$st" = active ] || d=" is $st, want active;" ;;
+    stopped) [ "$st" = inoperative ] || d=" is $st, want inoperative;" ;;
+  esac
+  if [ -z "$d" ]; then echo SM_STATE=ok; else echo "SM_STATE=drift: $N$d"; fi
+  exit 0
+fi
 if [ "$SM_OS" = SunOS ]; then
   sm_smf
   d=""
@@ -439,6 +479,11 @@ if [ -z "$d" ]; then echo SM_STATE=ok; else echo "SM_STATE=drift: $N$d"; fi
 
 _SERVICE_ENFORCE = _OS + _SERVICE_SMF + r"""
 set -e
+if [ "$SM_OS" = AIX ]; then
+  sm_src
+  echo "$N is $st. ShiftMule reads SRC subsystems and does not start or stop one in this release: use startsrc or stopsrc yourself, then re-run" >&2
+  exit 1
+fi
 if [ "$SM_OS" = SunOS ]; then
   sm_smf
   case "$st" in maintenance)
@@ -489,6 +534,7 @@ def _plan_service(body, host) -> Plan:
 # package
 # ---------------------------------------------------------------------------
 _PKG_DETECT = _OS + r"""
+if [ "$SM_OS" = AIX ]; then echo "package has no form on AIX in this release: installp is not driven, and the Toolbox is not assumed (docs/unix-plan.md)" >&2; exit 4; fi
 if [ "$SM_OS" = SunOS ] && command -v pkg >/dev/null 2>&1; then PM=ips
 elif command -v dpkg-query >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then PM=apt
 elif command -v rpm >/dev/null 2>&1 && command -v dnf >/dev/null 2>&1; then PM=dnf
@@ -764,7 +810,12 @@ def lint_resource(kind: str, problems: list[str], notes: list[str], where: str, 
 
 
 def plan_resource(kind: str, body: dict, host) -> Plan:
-    return _PLAN[kind](body, host)
+    plan = _PLAN[kind](body, host)
+    # The scripts cannot see the control node's environment, so the preview
+    # switch travels with them. Off, an AIX host refuses at the first line.
+    switch = "SM_AIX_PREVIEW=%d\n" % (1 if aix_preview() else 0) + _AIX_GATE
+    plan.probe, plan.enforce = switch + plan.probe, switch + plan.enforce
+    return plan
 
 
 def parse_state(stdout: str) -> tuple[str, str]:

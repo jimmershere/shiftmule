@@ -226,3 +226,49 @@ jobs:
             lab/sunos/.shiftmule/audit/packs/
           include-hidden-files: true
           if-no-files-found: warn
+
+  aix-lab-standin:
+    # This job does NOT test AIX. No AIX system exists in CI or anywhere near
+    # this project yet. It runs the AIX lab script against a stand-in (Alpine
+    # with scripts that answer like AIX, a Korn shell as /bin/sh), so the lab
+    # and the slice behind SHIFTMULE_AIX_PREVIEW are known to work on our side
+    # the day a real LPAR is adopted.
+    name: AIX lab script against a stand-in (not AIX)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      LAB_RUNTIME: docker
+      NO_COLOR: "1"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ShiftMule
+        run: python -m pip install -e .
+
+      - name: Start the stand-in
+        run: lab/aix/lab.sh standin up
+
+      - name: Refused by default, then the slice under the preview switch
+        run: lab/aix/lab.sh check
+
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          cat lab/aix/.work/build.log || true
+          docker logs --tail 40 aix-standin || true
+
+      - name: Keep the stand-in's postcard
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aix-standin-postcard
+          path: lab/aix/.work/postcard-*.md
+          include-hidden-files: true
+          if-no-files-found: warn

@@ -1,0 +1,8 @@
+#!/bin/sh
+# STAND-IN for `lssrc -s NAME`, printing the two lines AIX prints. This is not AIX.
+[ "$1" = -s ] || { echo "usage: lssrc -s subsystem" >&2; exit 2; }
+state=/var/standin/src/$2
+[ -f "$state" ] || { echo "0513-085 The $2 Subsystem is not on file." >&2; exit 1; }
+echo "Subsystem         Group            PID          Status "
+if [ "$(cat "$state")" = active ]; then echo " $2             ssh              3408230      active"
+else echo " $2             spooler                       inoperative"; fi

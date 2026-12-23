@@ -1,0 +1,26 @@
+# A STAND-IN for an AIX host. It is Alpine Linux with four small scripts that
+# answer the way AIX documents `uname`, `oslevel`, `lssrc` and `cksum -h`, a
+# Korn shell as /bin/sh, and no rsync, bash, sudo, sha256sum or openssl.
+#
+# It proves the lab script and ShiftMule's side of the conversation. It proves
+# NOTHING about AIX. Only a real LPAR does that.
+ARG BASE=docker.io/library/alpine:3.20
+FROM ${BASE}
+RUN apk add --no-cache openssh-server mksh \
+ && ssh-keygen -A \
+ && adduser -D -s /bin/sh ops && echo 'ops:*' | chpasswd -e
+COPY authorized_keys /home/ops/.ssh/authorized_keys
+COPY standin/ /usr/local/standin/
+# The applets are symbolic links into busybox: remove each link first, so the
+# stand-in replaces the name and never the busybox binary behind it.
+RUN chown -R ops:ops /home/ops/.ssh && chmod 700 /home/ops/.ssh && chmod 600 /home/ops/.ssh/authorized_keys \
+ && rm -f /bin/uname /usr/bin/cksum /usr/bin/sha256sum /usr/bin/sha512sum \
+ && install -m 0755 /usr/local/standin/uname /bin/uname \
+ && install -m 0755 /usr/local/standin/cksum /usr/bin/cksum \
+ && install -m 0755 /usr/local/standin/oslevel /usr/bin/oslevel \
+ && install -m 0755 /usr/local/standin/lssrc /usr/bin/lssrc \
+ && install -m 0755 /usr/local/standin/installp /usr/bin/installp \
+ && rm -f /etc/os-release /usr/lib/os-release /etc/alpine-release && mv /sbin/apk /sbin/apk.standin-disabled \
+ && mkdir -p /var/standin/src && echo active > /var/standin/src/sshd && echo active > /var/standin/src/syslogd && echo inoperative > /var/standin/src/qdaemon \
+ && ln -sf /bin/mksh /bin/sh
+CMD ["/usr/sbin/sshd", "-D", "-e"]

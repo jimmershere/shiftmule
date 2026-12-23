@@ -32,9 +32,13 @@ A control node runs `shiftmule`; target hosts only need `sshd`, `python3`, `rsyn
   **Solaris 11.4 and illumos are `limited`**: resource scripts branch on `uname -s`
   (SMF, IPS, POSIX `file`/`line`), `playbook/tarcopy.py` copies without rsync, and
   `lab/sunos` runs all of it on real kernels (also in CI). Change a SunOS branch only
-  with that lab green. **AIX is a census-only stub**, never run on a real machine: do
-  not wire `ladders` into a task for it or claim a verb without one;
-  `tests/test_python_yard_platforms.py` enforces that.
+  with that lab green. **AIX is census-only**, never run on a real machine: every
+  resource script refuses an AIX host at its first line (`_AIX_GATE`) unless the
+  control node sets `SHIFTMULE_AIX_PREVIEW=1` (`platforms.aix_preview`). The slice
+  behind that switch (POSIX `file`/`line`, tar copy with `cksum -h`, SRC read-only)
+  is proved against stand-ins only: `tests/test_python_aix.py`, and `lab/aix` with
+  its stand-in container. Do not default the switch on, claim a verb for AIX, or
+  add `startsrc`/`stopsrc`/`installp` until `lab/aix` has passed on a real LPAR.
 - `src/shiftmule/legacy.py` — the ONLY module that knows the former name
   (Local-81): `local81` command alias, `.local81/` adoption, old env vars and
   schema ids. Never write the old spelling anywhere else.

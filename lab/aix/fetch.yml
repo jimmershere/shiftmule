@@ -1,0 +1,6 @@
+name: aix-fetch
+description: Bring one file back from each host.
+hosts: all
+tasks:
+  - name: fetch the role file
+    fetch: {src: "{{ host.lab_dir }}/etc/role", dest: "./.work/fetched/{{ host.name }}/role"}

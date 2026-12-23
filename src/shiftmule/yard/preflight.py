@@ -15,10 +15,12 @@ postcard costs a clear failure, never a wrong change.
 from __future__ import annotations
 
 from .ladders import service_name_problem, sync_method
-from .platforms import LIMITED, REFUSED, platform_for
+from .platforms import AIX, LIMITED, REFUSED, aix_preview, platform_for
 
 # Resource task types that exist on Linux only, and the verb column each belongs to.
 _LINUX_ONLY = ("sysctl", "mount", "user", "group")
+# Every task type that describes a state. On AIX none of them runs: census only.
+_RESOURCES = ("file", "line", "sysctl", "service", "package", "user", "group", "mount")
 
 
 def _templated(value) -> bool:
@@ -41,6 +43,9 @@ def playbook_problems(doc: dict, facts: dict[str, str] | None) -> list[str]:
         if task.get("when") is not None:
             continue
         label = task.get("name") or "task %d" % (i + 1)
+        if platform is AIX:
+            problems.extend(_aix(task, label, facts))
+            continue
         if limited:
             for kind in _LINUX_ONLY:
                 if kind in task:
@@ -67,6 +72,33 @@ def playbook_problems(doc: dict, facts: dict[str, str] | None) -> list[str]:
         if isinstance(sync, dict) and sync.get("delete") is True and sync_method(facts) == "tar":
             problems.append("%s: delete: true needs rsync on the host; the tar copy never removes a file" % label)
     return problems
+
+
+def _aix(task: dict, label: str, facts: dict[str, str]) -> list[str]:
+    """AIX is census only: every resource task is named and the host skipped.
+    Under the preview switch the slice that is written is let through, and
+    what has no AIX form at all is still named."""
+    kinds = [k for k in _RESOURCES if k in task]
+    if not aix_preview():
+        out = ["%s: AIX is census only in this release; %s is not run there" % (label, k) for k in kinds]
+        # A copy would go by rsync, as on any host with no proven tar road. Say
+        # so now if the census already knows this host has none.
+        out += ["%s: %s needs rsync on the host, and this one has none; AIX has no copy by tar in this release"
+                % (label, k) for k in ("sync", "fetch") if isinstance(task.get(k), dict) and facts.get("has_rsync") == "no"
+                and not str(task[k].get("src", "")).startswith(("stdout:", "stderr:"))]
+        return out
+    out = ["%s: %s has no form on AIX" % (label, k) for k in kinds if k in _LINUX_ONLY + ("package",)]
+    service = task.get("service")
+    if isinstance(service, dict) and service.get("name") and not _templated(service["name"]):
+        why = service_name_problem(facts, str(service["name"]))
+        if why:
+            out.append("%s: %s" % (label, why))
+        elif "enabled" in service:
+            out.append("%s: SRC has no enabled-at-boot switch, so 'enabled' has no form on AIX; give 'state' alone" % label)
+    sync = task.get("sync")
+    if isinstance(sync, dict) and sync.get("delete") is True and sync_method(facts) == "tar":
+        out.append("%s: delete: true needs rsync on the host; the tar copy never removes a file" % label)
+    return out
 
 
 def verbs_refused(facts: dict[str, str] | None) -> list[str]:

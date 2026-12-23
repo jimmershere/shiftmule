@@ -159,8 +159,11 @@ def test_ladders_are_wired_in_for_sunos_and_nowhere_else() -> None:
             users[str(path.relative_to(src))] = sorted(n.strip() for n in (match.group("names") or "*").split(","))
     assert users == {"playbook/engine.py": ["sync_method"], "playbook/tarcopy.py": ["SUM_FUNCTION"],
                      "yard/preflight.py": ["service_name_problem", "sync_method"]}
-    # What they import cannot take an AIX host down the tar road, or use AIX's cksum.
-    assert ladders.sync_method(AIX) == "rsync" and "cksum" not in ladders.SUM_FUNCTION
+    # What they import cannot take an AIX host down the tar road: that needs the
+    # preview switch, which is off. And AIX's cksum is reached on AIX alone.
+    assert platforms.aix_preview() is False and ladders.sync_method(AIX) == "rsync"
+    rung = [line for line in ladders.SUM_FUNCTION.splitlines() if "cksum" in line]
+    assert len(rung) == 1 and rung[0].startswith('elif [ "$(uname -s 2>/dev/null)" = AIX ] && cksum -h SHA256')
 
 
 @pytest.fixture()
