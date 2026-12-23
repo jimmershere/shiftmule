@@ -1,0 +1,11 @@
+#!/bin/sh
+# STAND-IN. Answers the way AIX 7.3 documents uname. This is not AIX.
+case "$1" in
+  -s) echo AIX ;;
+  -p) echo powerpc ;;
+  -m) echo 00F84C0C4C00 ;;
+  -L) echo "7 standin-lpar" ;;
+  -v) echo 7 ;;
+  -r) echo 3 ;;
+  *) exec busybox uname "$@" ;;
+esac

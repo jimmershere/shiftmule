@@ -1,0 +1,6 @@
+name: aix-mirror
+description: A copy that also deletes. That needs rsync on the host; the tar copy never removes a file.
+hosts: all
+tasks:
+  - name: release files are mirrored
+    sync: {src: ./files/, dest: "{{ host.lab_dir }}/etc", delete: true}

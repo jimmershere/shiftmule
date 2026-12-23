@@ -21,6 +21,11 @@ echo "kernel_rel=$(uname -r 2>/dev/null)"
 # an operator means by "x86_64" is what isainfo prints there (amd64, sparcv9).
 if [ -z "$root" ] && [ "$(uname -s 2>/dev/null)" = SunOS ] && command -v isainfo >/dev/null 2>&1; then
   echo "arch=$(isainfo -n 2>/dev/null)"
+elif [ -z "$root" ] && [ "$(uname -s 2>/dev/null)" = AIX ]; then
+  # On AIX `uname -m` is the machine's serial-like id (00F84C0C4C00), not an
+  # architecture. `uname -p` is the processor: powerpc. From IBM's documentation;
+  # no AIX system has run this line yet.
+  echo "arch=$(uname -p 2>/dev/null)"
 else
   echo "arch=$(uname -m 2>/dev/null)"
 fi

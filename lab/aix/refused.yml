@@ -1,0 +1,10 @@
+name: aix-refused
+description: What has no AIX form, named before anything runs.
+hosts: all
+tasks:
+  - name: a fileset is installed
+    package: {name: bos.rte}
+  - name: ops group exists
+    group: {name: ops}
+  - name: sshd starts at boot
+    service: {name: sshd, enabled: true}

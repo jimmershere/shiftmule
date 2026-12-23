@@ -1,0 +1,5 @@
+#!/bin/sh
+# STAND-IN for AIX `cksum -h SHA256` (7.2 TL2 and later). This is not AIX.
+[ "$1" = -h ] && [ "$2" = SHA256 ] || exec busybox cksum "$@"
+if [ $# -ge 3 ]; then printf '%s %s\n' "$(busybox sha256sum < "$3" | cut -c1-64)" "$3"
+else busybox sha256sum | cut -c1-64; fi

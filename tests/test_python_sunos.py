@@ -314,7 +314,7 @@ LINUX_PLAYBOOK = {"tasks": [
 def test_preflight_names_what_a_sunos_host_cannot_take() -> None:
     assert preflight.playbook_problems(LINUX_PLAYBOOK, None) == [], "no postcard: nothing is said"
     assert preflight.playbook_problems(LINUX_PLAYBOOK, LINUX) == []
-    assert preflight.playbook_problems(LINUX_PLAYBOOK, AIX) == [], "AIX is census-only: the contract, not this, refuses it"
+    assert preflight.playbook_problems(LINUX_PLAYBOOK, AIX)[0] == "group: AIX is census only in this release; group is not run there"
     sol = preflight.playbook_problems(LINUX_PLAYBOOK, SOLARIS)
     assert sol == ["group: group is Linux only and has no form on Solaris 11.4",
                    "svc: 'cron.service' is not an SMF service: on this host a name must be an FMRI with a colon, "

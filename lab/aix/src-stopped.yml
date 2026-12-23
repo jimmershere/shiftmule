@@ -1,0 +1,7 @@
+name: aix-src-stopped
+description: Asks for syslogd to be stopped. The assessment reports the difference. An apply refuses to act on it.
+hosts: all
+tasks:
+  # Not sshd - lint will not let a playbook stop the service ShiftMule arrives by.
+  - name: syslogd is stopped
+    service: {name: syslogd, state: stopped}

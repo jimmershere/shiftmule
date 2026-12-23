@@ -108,6 +108,7 @@ carry inline hosts. Format and every key: [ssh-access.md](ssh-access.md).
 | `SHIFTMULE_INVENTORY` | Inventory path, when `-i` is not given. |
 | `SHIFTMULE_SSH_KEY` | Private key for hosts that name no `identity`. |
 | `SHIFTMULE_SSH_INSECURE=1` | Host-key policy `accept-new` for this command (first enrolment only). |
+| `SHIFTMULE_AIX_PREVIEW=1` | Lets the unproven AIX slice run on AIX hosts for this command. For `lab/aix` only: nothing in it has run on a real AIX system. See [the plan](unix-plan.md#the-switch). |
 | `XDG_STATE_HOME` | Where run records go outside a project (default `~/.local/state`). |
 | `NO_COLOR` | Disable colour. |
 | any `NAME=value` | Readable in playbooks as `{{ NAME }}` (lowest precedence). |

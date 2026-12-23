@@ -1,0 +1,4 @@
+#!/bin/sh
+# STAND-IN for installp. It installs nothing; ShiftMule never calls it. This is not AIX.
+echo "installp: stand-in, nothing is installed" >&2
+exit 1

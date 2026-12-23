@@ -7,8 +7,9 @@ the census first and wired them in only after real machines had answered:
   (:mod:`shiftmule.playbook.tarcopy`) on **Solaris 11.4 and illumos only**;
 * ``service_name_problem`` is the service-name rule the pre-flight check
   applies (:mod:`shiftmule.yard.preflight`);
-* everything about **AIX** is still selection and command building, run
-  against stub tools and nothing else. An AIX host never gets the tar copy.
+* everything about **AIX** is still run against stub tools and nothing else.
+  An AIX host gets the tar copy only under the preview switch
+  (:func:`shiftmule.yard.platforms.aix_preview`), which is off.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ import re
 import shlex
 from dataclasses import dataclass
 
-from .platforms import AIX, YES, aix_level, platform_for
+from .platforms import AIX, YES, aix_level, aix_preview, platform_for
 
 _HEX64 = re.compile(r"(?<![0-9a-fA-F])([0-9a-fA-F]{64})(?![0-9a-fA-F])")
 _SAFE_PATH = re.compile(r"^[A-Za-z0-9_./:@%+,=\-]+$")
@@ -88,10 +89,13 @@ def sync_method(facts: dict[str, str] | None) -> str:
     ``tar`` only where the census says the host has no rsync **and** the tar
     copy has been run on a real machine of that kind (``copy`` is ``yes`` in
     the platform table: Solaris 11.4, illumos). No postcard, a host with rsync,
-    AIX, Alpine: ``rsync``, exactly as before.
+    AIX, Alpine: ``rsync``, exactly as before. AIX takes the tar road only
+    under the preview switch.
     """
     facts = facts or {}
-    if facts.get("has_rsync") == "no" and _has(facts, "tar") and platform_for(facts).verb("copy") == YES:
+    platform = platform_for(facts)
+    proven = platform.verb("copy") == YES or (platform is AIX and aix_preview())
+    if facts.get("has_rsync") == "no" and _has(facts, "tar") and proven:
         return "tar"
     return "rsync"
 
@@ -99,12 +103,19 @@ def sync_method(facts: dict[str, str] | None) -> str:
 # A shell function `sm_sum FILE` that prints the file's SHA-256 and nothing
 # else, by the same ladder the census reports as checksum_tool. POSIX sh. It
 # reads the file on stdin where the tool allows, so a name is never an option.
+#
+# The AIX rung is asked by trying it, not by reading the technology level:
+# `cksum -h SHA256` exists from 7.2 TL2, and a host either takes the flag or
+# does not. Its output is read for the first 64 hex digits, whatever surrounds
+# them. Written from IBM's documentation; never run on AIX.
 SUM_FUNCTION = r"""
+sm_hex() { sed -n 's/.*\([0-9a-fA-F]\{64\}\).*/\1/p' | sed -n 1p | tr 'A-F' 'a-f'; }
 if [ "$(uname -s 2>/dev/null)" = SunOS ] && command -v digest >/dev/null 2>&1; then SM_SUM=digest; sm_sum() { digest -a sha256 < "$1"; }
+elif [ "$(uname -s 2>/dev/null)" = AIX ] && cksum -h SHA256 < /dev/null >/dev/null 2>&1; then SM_SUM=cksum; sm_sum() { cksum -h SHA256 < "$1" | sm_hex; }
 elif command -v sha256sum >/dev/null 2>&1; then SM_SUM=sha256sum; sm_sum() { sha256sum < "$1" | cut -c1-64; }
 elif command -v sha256 >/dev/null 2>&1; then SM_SUM=sha256; sm_sum() { sha256 -q < "$1"; }
 elif command -v digest >/dev/null 2>&1; then SM_SUM=digest; sm_sum() { digest -a sha256 < "$1"; }
-elif command -v openssl >/dev/null 2>&1; then SM_SUM=openssl; sm_sum() { openssl dgst -sha256 < "$1" | sed 's/^.*= *//'; }
+elif command -v openssl >/dev/null 2>&1; then SM_SUM=openssl; sm_sum() { openssl dgst -sha256 < "$1" | sm_hex; }
 else echo "no SHA-256 tool on this host (looked for sha256sum, sha256, digest, openssl)" >&2; exit 4; fi
 """
 
@@ -140,6 +151,7 @@ def service_name_problem(facts: dict[str, str], name: str) -> str | None:
     if tool == "svcs" and ":" not in name:
         return ("%r is not an SMF service: on this host a name must be an FMRI with a colon, "
                 "such as network/ssh:default" % name)
-    if tool == "lssrc" and (name.endswith((".service", ".socket", ".timer", ".target")) or "@" in name):
+    if tool == "lssrc" and (name.endswith((".service", ".socket", ".timer", ".target")) or "@" in name
+                            or "/" in name or ":" in name):
         return "%r looks like a systemd unit; on this host services are SRC subsystems (see lssrc -a)" % name
     return None

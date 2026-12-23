@@ -109,7 +109,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `run --apply` warns when a playbook without `needs:` targets a host the
     census put in `census-only`. It does not stop the run.
 
+- **AIX 7.2 / 7.3: the first slice is written, and off** (`docs/unix-plan.md`,
+  `docs/lab-aix.md`). AIX stays `census-only` and no verb is claimed: nothing
+  here has run on a real AIX system.
+  - Behind `SHIFTMULE_AIX_PREVIEW=1` on the control node: `file` and `line` by
+    the POSIX path, `sync` by tar compared with `cksum -h SHA256` (tried on the
+    host, else `openssl`), `fetch` through `cat`, and `service` reading SRC
+    subsystems with `lssrc`. A run that connects with the switch on says so for
+    every AIX host.
+  - SRC is read only: `--assess` reports a difference, `--apply` refuses to act
+    on one. `startsrc`, `stopsrc` and `installp` are never run. `enabled` has
+    no AIX form and is refused.
+  - **`lab/aix`**: adopts an AIX system you can already reach over ssh, needs
+    no root, writes only under `~/shiftmule-lab`, and `./lab.sh postcard` keeps
+    the answer to every question the plan needs an LPAR for. A stand-in
+    container (Alpine answering like AIX, Korn shell as `/bin/sh`) lets CI run
+    the lab script itself; it proves nothing about AIX and says so.
+
 ### Changed
+- **AIX hosts are refused by name instead of failing in the middle.** With a
+  census postcard, `run` skips an AIX host for every task except `shell`, and
+  for a copy to a host with no `rsync`. Without one, each resource task
+  refuses on the host at its first line. Before, such a run went ahead with a
+  warning and failed at the first GNU tool it could not find.
+- `shiftmule exec` reads census postcards as `run` does: a host whose census
+  shows no bash gets the command through `/bin/sh`.
+- Census: on AIX `arch` is `uname -p` (`powerpc`); `uname -m` there is a
+  machine id.
 - **Census** (`census.sh`): on a SunOS kernel `arch` is `isainfo -n` (`amd64`,
   not the `i86pc` that `uname -m` prints), `nproc` falls back to `psrinfo`
   (Solaris 11.4 has no `getconf NPROCESSORS_ONLN`), `checksum_tool` prefers the

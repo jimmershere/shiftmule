@@ -94,8 +94,11 @@ The rules in full, and what the real machines taught:
 ## AIX: census only
 
 ShiftMule can **read** an AIX 7.2 / 7.3 host with `shiftmule yard census`, and
-that is all it claims. It has never been run against a real one. The framework
-for more exists as stubs: [the plan](unix-plan.md#aix-72-and-73).
+that is all it claims. It has never been run against a real one. `shell` runs
+your command there; every other task is refused by name before the run touches
+the host. A first slice (files, copy by tar, SRC read-only) is written, tested
+against stand-ins, and off: [the plan](unix-plan.md#aix-72-and-73) and
+[the lab that is waiting for an LPAR](lab-aix.md).
 
 ```bash
 shiftmule yard platforms     # what is supported, limited or only planned, and where the census put your hosts

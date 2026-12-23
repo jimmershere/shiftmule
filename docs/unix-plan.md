@@ -6,9 +6,10 @@ on Oracle Solaris 11.4 (x86_64) and on OmniOS: census, `shell`, `sync`,
 against a real machine of each kind on every change. Everything else is
 refused by name before a run touches the host.
 
-**AIX 7.2 and 7.3: census only.** ShiftMule can *read* an AIX host. Nothing
-here has been run against a real AIX LPAR; what exists for AIX is a framework
-and stubs.
+**AIX 7.2 and 7.3: census only.** ShiftMule can *read* an AIX host, and every
+task but `shell` is refused there by name. Nothing has been run against a real
+AIX LPAR. A first slice is written and waits behind a switch that is off, with
+a lab ready for the day an LPAR is on the bench.
 
 This is a separate conversation from Linux. Oracle Linux is RHEL-shaped and is
 simply supported: see [Supported systems](platforms.md).
@@ -209,24 +210,73 @@ by host, whether each applies.
 
 ## AIX 7.2 and 7.3
 
-Nothing below has changed, and nothing below has run on AIX.
+**Nothing in this section has run on AIX.** AIX is census only, and that is
+all ShiftMule claims. What changed is that the first slice is now written,
+tested against stand-in tools, and waiting behind a switch that is off, with a
+lab that needs only a real LPAR to run.
 
 ShiftMule should sit beside NIM as the runbook and the evidence, not instead
 of NIM. OpenSSH on the LPAR is the operator's prerequisite.
 
-- The census script has an AIX branch (`oslevel -s`, `uname -L`). Tested with
-  stand-in tools only.
-- `cksum -h SHA256` arrived in 7.2 TL2; an older box falls through to
-  `openssl dgst -sha256`. The ladder checks the technology level. **Not wired
-  into any task**: an AIX host never gets the tar copy, and a test enforces
-  that.
-- `user` stays Linux-only: stock AIX wants `mkuser` and `lsuser`.
-- Services are SRC subsystems. A unit name is not a subsystem name.
-- No service change until someone who runs AIX has watched it.
-- `run --apply` on an AIX host, with no `needs:`, prints a warning. Put
-  `needs:` in the playbook and the [contract](yard.md#contract) refuses it.
+### What happens on an AIX host today
 
-Confidence: moderate for census and files, low for service and package state.
+- `shiftmule yard census` reads it: `oslevel -s`, the LPAR name from
+  `uname -L`, `powerpc` from `uname -p` (on AIX `uname -m` is a machine id).
+- `shell` and `exec` run your command, under `/bin/sh` when the census shows
+  no bash. That is your command, not ShiftMule's.
+- **Every other task is refused by name before the run touches the host**:
+  `AIX is census only in this release; file is not run there`. A copy to a
+  host with no `rsync` is named too. Without a postcard, each task refuses on
+  the host itself at its first line.
+
+### The slice that is waiting
+
+| Task | Written for AIX as | State |
+| --- | --- | --- |
+| `file`, `line` | The POSIX path Solaris uses: `ls -ld`, `awk`, `cp -p` | Runs on Solaris and illumos. Never on AIX |
+| `sync` | Copy by tar when there is no `rsync`, compared with `cksum -h SHA256` (7.2 TL2 and later), else `openssl` | The rung is tried on the host, not assumed from the level. Never on AIX |
+| `fetch` | One file through `cat` | Never on AIX |
+| `service` | **Read only.** `lssrc -s NAME` says active or inoperative. `--assess` reports a difference; `--apply` refuses to act on one | Never on AIX |
+| `package`, `user`, `group`, `sysctl`, `mount` | Refused. `installp` is not driven and the Toolbox is not assumed; `user` would need `mkuser` | By design |
+
+Rules that come with it:
+
+- A service name is an SRC subsystem name, such as `sshd`. A systemd unit name
+  or an FMRI is refused.
+- SRC has no enabled-at-boot switch of its own (that is `/etc/inittab` or an
+  rc file), so `enabled` has no AIX form and is refused. Give `state` alone.
+- ShiftMule never runs `startsrc` or `stopsrc`. No service change until someone
+  who runs AIX has watched the read-only slice work.
+- `become` is `sudo -n`, and AIX does not ship `sudo`. The slice is written to
+  need none: log in as an account that may do the job.
+
+### The switch
+
+```bash
+SHIFTMULE_AIX_PREVIEW=1 shiftmule run baseline.yml --apply
+```
+
+Set on the control node, for one command, it lets the slice above run on an
+AIX host. It exists for one purpose: trying the slice on a real LPAR with
+[the lab](lab-aix.md). Every run that connects with it on says so for each AIX
+host. It changes nothing on any other kind of host, and it does not change
+what is claimed: `shiftmule yard platforms` still says `census-only`.
+
+### What a real LPAR has to answer
+
+`lab/aix/lab.sh postcard` asks these and keeps every answer. They are the
+places this was written from IBM's documentation instead of from a machine.
+
+- Does `cksum -h SHA256` read standard input, and what exactly does it print?
+- What does `lssrc -s sshd` print for an active and an inoperative subsystem,
+  and what does it exit with for one that does not exist?
+- Is `mktemp` there? Does `awk` have `ENVIRON`? Does `ls -ld --` work?
+- Does `tar xpof -` unpack a ustar stream and leave the files with the user
+  who unpacked them?
+- What do `getconf _NPROCESSORS_ONLN` and `uname -p` say?
+- What is on `PATH` for a command run over ssh?
+
+Confidence: moderate for census and files, low for anything about services.
 
 ## Order of work
 
@@ -239,8 +289,11 @@ Confidence: moderate for census and files, low for service and package state.
    [sunos lab](lab-sunos.md).
 5. ~~Wire in the tar copy and the service-name rule, for Solaris.~~ Done, and
    SMF and IPS with them.
-6. Borrow one AIX 7.3 LPAR. Publish the postcards, including the failures.
-7. Only then wire anything for AIX.
+6. ~~Write the AIX slice and its lab, behind a switch that is off.~~ Done.
+   Proved against stand-ins only.
+7. **Borrow one AIX 7.3 LPAR.** Run `lab/aix`. Publish the postcards,
+   including the failures.
+8. Only then turn the slice on for AIX, and move it out of `census-only`.
 
 ## Out of scope
 

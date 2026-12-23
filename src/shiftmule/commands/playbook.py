@@ -253,6 +253,8 @@ def run_playbook(path: str, *, inventory: str | None = None, cli_vars: list[str]
     elif apply_mode:
         _census_only_warning(hosts, sink)
     runner.facts = _facts(hosts)
+    if apply_mode or assess:
+        _aix_preview_warning(hosts, runner.facts, sink)
     by_platform = {name: why for name, why in _platform_check(doc, hosts, runner.facts, sink).items()
                    if name not in runner.refused}
     runner.refused.update(by_platform)
@@ -314,18 +316,34 @@ def _platform_check(doc: dict, hosts: list[Host], facts: dict[str, dict], sink: 
     return refused
 
 
+def _aix_preview_warning(hosts: list[Host], facts: dict[str, dict], sink: Sink) -> None:
+    """With the preview switch on, say so for every AIX host a run is about to
+    connect to. The switch runs code no AIX system has ever run."""
+    from shiftmule.yard.platforms import AIX, AIX_PREVIEW_ENV, aix_preview, platform_for
+
+    if not aix_preview():
+        return
+    for host in hosts:
+        if host.name in facts and platform_for(facts[host.name]) is AIX:
+            sink.warn("%s is AIX %s and %s=1 is set: file, line, the copy by tar and read-only SRC will run there. "
+                      "None of it has been proved on a real AIX system. Watch it."
+                      % (host.name, facts[host.name].get("os_version", "?"), AIX_PREVIEW_ENV))
+
+
 def _census_only_warning(hosts: list[Host], sink: Sink) -> None:
     """Say so when an apply targets a host the last census put in the
     census-only tier (Solaris, AIX). A warning, not a gate: a playbook without
     needs: behaves as it always has. Reads local postcards; opens no socket."""
     from shiftmule.yard import census as census_mod
-    from shiftmule.yard.platforms import CENSUS_ONLY
+    from shiftmule.yard.platforms import CENSUS_ONLY, aix_preview
 
     postcards = census_mod.fresh_postcards(_state_root())
     for host in hosts:
         card = postcards.get(host.name)
         if card and card.get("address") == host.address and card.get("tier") == CENSUS_ONLY:
             facts = card.get("facts") or {}
+            if aix_preview():
+                continue   # said once, by _aix_preview_warning, whether or not the playbook has needs:
             sink.warn("%s is %s %s: ShiftMule only reads such a host in this release (census). Tasks are untested there; "
                       "add needs: to the playbook to have it refused instead."
                       % (host.name, facts.get("os_id", "?"), facts.get("os_version", "?")))
@@ -377,6 +395,9 @@ def run_exec(pattern: str, command: list[str], *, inventory: str | None = None, 
         sink.err(str(exc))
         return 1
     started = datetime.now(timezone.utc).strftime(TS_FORMAT)
+    # The same postcards a playbook run reads: a host whose census shows no
+    # bash gets its command through /bin/sh here too.
+    runner.facts = _facts(hosts)
     rc = runner.run(hosts, forks=forks)
     runner.summary()
     if apply_mode and change:

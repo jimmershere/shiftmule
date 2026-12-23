@@ -10,7 +10,8 @@ question from a census postcard: *which tier is this host in?*
   (``lab/sunos``); the rest are refused by name before anything runs.
 * ``census-only`` — AIX 7.2 / 7.3. ShiftMule can read the box (the census is
   POSIX sh) and that is all it claims. Nothing has been run against a real AIX
-  LPAR; the entry below is a **stub** that records the intended ladders.
+  LPAR; the entry below is a **stub** that records the intended ladders. The
+  AIX slice is written and waits behind :func:`aix_preview`, which is off.
 * ``untested`` — anything else (Alpine, other Unix). The census still works.
   A playbook's ``needs:`` decides whether such a host can take it.
 
@@ -19,6 +20,7 @@ Nothing in this module changes what a playbook does. It only describes.
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 
@@ -33,6 +35,17 @@ REFUSED = "refused"        # not offered on this platform; a task of this type i
 PLANNED = "planned"        # in the Unix plan, not implemented
 READ_ONLY = "read-only"   # planned, and only ever to read state until a real machine is tested
 NO = "no"
+
+# The AIX slice (file, line, copy by tar, SRC read-only) is written and tested
+# against stand-in tools. It has never run on AIX, so it is off unless the
+# operator sets this on the control node, for the one purpose of trying it on a
+# real LPAR (lab/aix). It is a preview switch, not a feature flag to ship with.
+AIX_PREVIEW_ENV = "SHIFTMULE_AIX_PREVIEW"
+
+
+def aix_preview() -> bool:
+    return os.environ.get(AIX_PREVIEW_ENV, "") == "1"
+
 
 _AIX_LEVEL = re.compile(r"^(\d)(\d)00-(\d\d)")
 
@@ -97,6 +110,7 @@ AIX = Platform(
     verbs=(("census", YES), ("shell", PLANNED), ("copy", PLANNED), ("file / line", PLANNED),
            ("service", READ_ONLY), ("package", NO), ("user / group", NO)),
     notes=("Stub: never run against a real AIX LPAR.",
+           "Every task except shell is refused there. SHIFTMULE_AIX_PREVIEW=1 turns on the unproven slice, for lab/aix.",
            "A systemd unit name is not an SRC subsystem name.",
            "user stays Linux-only: stock AIX wants mkuser and lsuser, not useradd.",
            "ShiftMule sits beside NIM as the runbook and the evidence, not instead of it."),

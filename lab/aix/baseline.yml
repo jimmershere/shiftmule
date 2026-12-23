@@ -1,0 +1,18 @@
+name: aix-baseline
+description: The AIX slice, without root. Unproven on AIX - it runs only under SHIFTMULE_AIX_PREVIEW=1.
+needs: [tar, lssrc]
+hosts: all
+tasks:
+  # Everything lives under the login user's home. No sudo, nothing system-wide.
+  - name: lab directory exists
+    file: {path: "{{ host.lab_dir }}", state: directory, mode: "0750"}
+
+  - name: release files are in place
+    sync: {src: ./files/, dest: "{{ host.lab_dir }}/etc", exclude: ["*.bak"]}
+
+  - name: app allows four workers
+    line: {path: "{{ host.lab_dir }}/app.conf", regexp: "^workers", line: "workers = 4", create: true}
+
+  # An SRC subsystem name. Read only - ShiftMule says whether it is active and never starts or stops it.
+  - name: sshd is running
+    service: {name: sshd, state: started}
