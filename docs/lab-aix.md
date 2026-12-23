@@ -22,13 +22,15 @@ Give the LPAR a `Host` entry in your own `~/.ssh/config`, then:
 
 ```bash
 cd lab/aix
-./lab.sh adopt aix01 my-lpar       # pins its host key; compare the fingerprint it prints
+./lab.sh adopt aix01 my-lpar       # pins its host keys; compare the fingerprints it prints
 ./lab.sh postcard                  # ask the questions, keep every answer
 ./lab.sh check                     # the walkthrough, with assertions
 ./lab.sh clean
+./lab.sh forget aix01               # drop it from the lab; nothing is done on the host
 ```
 
-`adopt` refuses a system whose `uname -s` is not `AIX`.
+`adopt` refuses a system whose `uname -s` is not `AIX`. If the `Host` entry
+lives in another file, name it: `LAB_SSH_CONFIG=/path/to/config ./lab.sh adopt …`.
 
 `postcard` writes `.work/postcard-aix01.md`: the census, then each question
 from [the plan](unix-plan.md#what-a-real-lpar-has-to-answer) with the command

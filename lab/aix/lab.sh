@@ -7,6 +7,7 @@
 #   ./lab.sh postcard           ask each host the questions the plan needs answered, and keep every answer
 #   ./lab.sh check              the whole walkthrough, unattended, with assertions
 #   ./lab.sh clean              remove the lab's directory from each host
+#   ./lab.sh forget NAME        drop a host from the lab (nothing is done on the host)
 #   ./lab.sh standin up|down    a STAND-IN container that answers like AIX (CI runs the check against it)
 #
 # ShiftMule has never run on AIX. AIX is IBM's, runs on Power, and has no free
@@ -73,13 +74,16 @@ record() { # NAME ADDRESS PORT USER IDENTITY LAB_DIR STANDIN
 }
 
 pin() { # ADDRESS PORT
-  local i key
+  # Every key type the host offers: which one ssh settles on is its choice, and
+  # a host pinned by only one of them is refused when it picks another.
+  local i keys
   for i in $(seq 1 30); do
-    key="$(ssh-keyscan -T 5 -p "$2" -t ed25519,ecdsa,rsa "$1" 2>/dev/null | head -n 1 || true)"
-    if [ -n "$key" ]; then
-      { grep -v "^\[$1\]:$2 \|^$1 " "$work/known_hosts" || true; echo "$key"; } > "$work/known_hosts.new"
+    keys="$(ssh-keyscan -T 5 -p "$2" -t ed25519,ecdsa,rsa "$1" 2>/dev/null | grep -v '^#' || true)"
+    if [ -n "$keys" ]; then
+      { grep -v "^\[$1\]:$2 \|^$1 " "$work/known_hosts" || true; echo "$keys"; } > "$work/known_hosts.new"
       mv "$work/known_hosts.new" "$work/known_hosts"
-      say "pinned the host key of $1:$2 — $(echo "$key" | ssh-keygen -lf - | awk '{print $2, $4}'). Compare it with the system's own before you trust it."
+      say "pinned the host keys of $1:$2. Compare them with the system's own before you trust it:"
+      echo "$keys" | ssh-keygen -lf - | awk '{print "aix:   " $2, $4}'
       return 0
     fi
     sleep 2
@@ -112,10 +116,13 @@ host_ssh() { # NAME command...   as the lab would reach it
 cmd_adopt() {
   local name="${1:?usage: lab.sh adopt NAME SSH_ALIAS}" alias="${2:?ssh alias}" address port user identity lab_dir kernel
   prepare
-  address="$(ssh -G "$alias" | awk '$1=="hostname"{print $2}')"
-  port="$(ssh -G "$alias" | awk '$1=="port"{print $2}')"
-  user="$(ssh -G "$alias" | awk '$1=="user"{print $2}')"
-  identity="$(ssh -G "$alias" | awk '$1=="identityfile"{print $2; exit}')"
+  # Your own ssh configuration says where ALIAS is. LAB_SSH_CONFIG names another file to read it from.
+  local resolved
+  resolved="$(ssh -T ${LAB_SSH_CONFIG:+-F "$LAB_SSH_CONFIG"} -G "$alias")"
+  address="$(echo "$resolved" | awk '$1=="hostname"{print $2}')"
+  port="$(echo "$resolved" | awk '$1=="port"{print $2}')"
+  user="$(echo "$resolved" | awk '$1=="user"{print $2}')"
+  identity="$(echo "$resolved" | awk '$1=="identityfile"{print $2; exit}')"
   identity="${identity/#\~/$HOME}"; [ -f "$identity" ] || identity="-"
   pin "$address" "$port"
   record "$name" "$address" "$port" "$user" "$identity" "/tmp/unset" no
@@ -320,13 +327,21 @@ cmd_check() {
   fi
 }
 
+cmd_forget() {
+  local name="${1:?usage: lab.sh forget NAME}"
+  grep -v "^$name|" "$state" > "$state.new" || true
+  mv "$state.new" "$state"; write_inventory
+  say "$name is no longer in the lab. Nothing was done on the host; ./lab.sh clean first if you want its directory gone."
+}
+
 case "${1:-}" in
   adopt) shift; cmd_adopt "$@" ;;
+  forget) shift; cmd_forget "$@" ;;
   standin) shift; cmd_standin "$@" ;;
   env) lab_env ;;
   sm) shift; cmd_sm "$@" ;;
   postcard) prepare; cmd_postcard ;;
   check) cmd_check ;;
   clean) cmd_clean ;;
-  *) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 64 ;;
+  *) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 64 ;;
 esac
